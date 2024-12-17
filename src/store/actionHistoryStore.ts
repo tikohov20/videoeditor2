@@ -19,6 +19,7 @@ export const useActionHistoryStore = defineStore('actionHistory', () => {
     const historyIdValuesMapping = ref<{ [key: number]: CanvasItem[] }>({});
 
     function saveCanvasItemAction(currentState: CanvasItem) {
+        return; //TODO :3
         historyIdArray.value.push({ id: currentState.id, type: ActionHistoryType.CANVAS_ITEM });
 
         if(!Array.isArray(historyIdValuesMapping.value[currentState.id])) {

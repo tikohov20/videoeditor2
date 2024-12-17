@@ -7,9 +7,9 @@ import { getArrayBufferFromFile } from "../lib/shared/helpers.ts";
 export interface ParsedFile {
     name: string,
     fileType: HtmlFileTypes,
-    arrayBuffer: ArrayBuffer,
     preview: string,
     duration?: number,
+    file: File
 }
 
 export const useFilesStore = defineStore('filesStore', () => {
@@ -19,7 +19,8 @@ export const useFilesStore = defineStore('filesStore', () => {
         files.value.push({
             name: parsed.name,
             fileType: file.type as HtmlFileTypes,
-            arrayBuffer: await getArrayBufferFromFile(file),
+            file,
+            // arrayBuffer: await getArrayBufferFromFile(file),
             preview: parsed.preview.src,
             duration: parsed.duration
         })

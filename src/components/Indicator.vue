@@ -42,11 +42,23 @@ function handleDrag(e: number) {
 .indicator {
   position: absolute;
   z-index: 1;
-  border-left: 1px solid #266dcd;
-  border-top: 20px solid #266dcd;
-  width: 4px;
+  /*border-left: 2px solid #266dcd*/
+  background-color: #266dcd;
+  /* border-top: 20px solid #266dcd; */
+  width: 2px;
   cursor: ew-resize;
   bottom: 0;
   top: 0;
+
+  &::before {
+    background: url(@/assets/svg/indicator.svg) no-repeat;
+    content: "";
+    display: block;
+    width: 14px;
+    height: 100%;
+    position: relative;
+    left: 50%;
+    transform: translate(-50%, -1px);
+  }
 }
 </style>

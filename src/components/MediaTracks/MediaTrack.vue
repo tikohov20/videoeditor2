@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, Ref, ref } from "vue";
+import { computed, Ref, ref, toRefs } from "vue";
 import { storeToRefs } from "pinia";
 
 import { useLayoutStore } from "@/store/layout/layoutStore.ts";
@@ -13,10 +13,13 @@ import Keyframes from "@/components/MediaTracks/Keyframes/Keyframes.vue";
 
 interface Props {
   track: TrackItem,
-  canvasItem: CanvasItem
+  canvasItem: CanvasItem,
+  scaling: number
 }
 
-const { track, canvasItem } = defineProps<Props>();
+const props = defineProps<Props>();
+const { track, canvasItem, scaling } = toRefs(props);
+
 const emit = defineEmits(['moveTrackItem', 'resizeTrackItem']);
 
 const layoutStore = useLayoutStore();
@@ -24,16 +27,20 @@ const timeStore = useTimeStore();
 const { timeStamp } = storeToRefs(timeStore);
 
 const offset = ref(0);
-const left = ref(canvasItem.start / 160);
-const width = ref(canvasItem.duration / 160);
+const left = ref(canvasItem.value.start * scaling.value  / 160);
+
+const width = computed(() => {
+  return canvasItem.value.duration * scaling.value / 160;
+});
+
 const resizing = ref(false) as Ref <ResizeDirection|boolean>
 
 const mediaTrackItemStyles = computed(() => {
   return {
     width: `${width.value}rem`,
     transform: `translateX(${left.value}rem)`,
-    backgroundImage: `url(${track.src})`,
-    backgroundSize: `${track.size}rem`,
+    backgroundImage: `url(${track.value.src})`,
+    backgroundSize: `${track.value.size}rem`,
   }
 });
 
@@ -45,12 +52,12 @@ const skalatoneStyles = computed(() => {
 });
 
 const height = computed(() => {
-  return layoutStore.getLayerTrackHeight(track.renderItemId)
+  return layoutStore.getLayerTrackHeight(track.value.renderItemId)
 });
 
 function handleDrag(e: number) {
   const offsetX = left.value + e / 16 < 0 ? 0 : left.value + e / 16;
-  emit('moveTrackItem', track.renderItemId, offsetX);
+  emit('moveTrackItem', track.value.renderItemId, offsetX);
   // moveTrackItem(track.renderItemId, offsetX); // TODO emit event and capture on top
   // we should have some separation of concerns regarding store usage e.g only some type of components can access the store.
 }
@@ -69,7 +76,7 @@ function resize(e: number) {
       _left = left.value;
   }
 
-  emit('resizeTrackItem', track.renderItemId, _left, _width);
+  emit('resizeTrackItem', track.value.renderItemId, _left, _width);
   // resizeTrackItem(track.renderItemId, _left, _width); // TODO move one layer or 2 layers up
 }
 
@@ -87,6 +94,7 @@ function handleKeyframeClick(time: number) {
         :style="mediaTrackItemStyles"
         @drag="handleDrag"
         cursor="move"
+        default-cursor="pointer"
         class="media-track-item"
     >
       <Draggable

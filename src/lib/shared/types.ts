@@ -52,7 +52,7 @@ export interface RenderItem {
     scaleX: number,
     scaleY: number,
     opacity: number,
-    bitMap: CanvasImageSource | Array<CanvasImageSource> | null, //TODO rename to imageSource
+    bitMap: CanvasImageSource | Array<CanvasImageSource> | null | { (timestamp: number): Promise<CanvasImageSource | null> }, //TODO rename to imageSource
     isActive?: boolean,
     isVisible?: boolean,
     isHidden?: boolean,
@@ -85,7 +85,8 @@ export interface KeyFrame {
 export enum RenderItemTypes {
     IMAGE = "image",
     GIF = "gif",
-    TEXT = "text"
+    TEXT = "text",
+    VIDEO = "video"
 }
 
 export interface RenderItemImage extends Modify<RenderItem, {
@@ -97,6 +98,16 @@ export interface RenderItemGif extends Modify<RenderItem, {
     itemType: RenderItemTypes.GIF,
     bitMap: Array<CanvasImageSource>
     gifData: {
+        frameCount: number,
+        delay: number
+    }
+}> {}
+
+export interface RenderItemVideo extends Modify<RenderItem, {
+    itemType: RenderItemTypes.VIDEO,
+    // bitMap: Array<CanvasImageSource>,
+    bitMap(timeStamp: number): Promise<CanvasImageSource | null>
+    videoData: {
         frameCount: number,
         delay: number
     }

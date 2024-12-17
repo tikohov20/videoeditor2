@@ -1,9 +1,9 @@
 import { defineStore, storeToRefs } from "pinia";
 import { useCanvasItemsStore } from "../canvasItemsStore.ts";
 import { Ref, ref } from "vue";
-import { CanvasItem, CanvasItemAction } from "../../types.ts";
-import { invertMatrix } from "../../lib/shared/helpers.ts";
-import { RemToMilliSeconds } from "../../lib/shared/types.ts";
+import { CanvasItem, CanvasItemAction } from "@/types.ts";
+import { inverseMatrix } from "@/lib/shared/helpers.ts";
+import { RemToMilliSeconds } from "@/lib/shared/types.ts";
 import { stickCanvasItemToImportantPositions } from "./utils";
 import { useSettingsStore } from "@/store/settingsStore.ts";
 import { useTimeStore } from "@/store/timeStore.ts";
@@ -17,9 +17,9 @@ export const useCanvasUtilsStore = defineStore('canvasUtilsStore', () => {
     const settingsStore = useSettingsStore();
     const timeStore = useTimeStore();
 
-    const { canvasItems} = storeToRefs(canvasItemsStore);
+    const { canvasItems } = storeToRefs(canvasItemsStore);
     const { magnetise } = storeToRefs(settingsStore);
-    const { timeStamp } = storeToRefs(timeStore);
+    const { timeStamp, timelineScaling } = storeToRefs(timeStore);
     const activeItem = ref<CanvasItem | null>(null);
 
     const canvasItemMouseMoveData = ref(getDefaultCanvasItemMouseMoveData());
@@ -39,6 +39,9 @@ export const useCanvasUtilsStore = defineStore('canvasUtilsStore', () => {
     }
 
     function clickOnCanvas(x: number, y: number): { clickedItem: Ref<CanvasItem | null>, actionType: CanvasItemAction, cursor: string } {
+        x = settingsStore.canvasRatio.x * x;
+        y = settingsStore.canvasRatio.y * y;
+
         let actionType = CanvasItemAction.DRAG;
         let clickedElement = null;
 
@@ -60,7 +63,6 @@ export const useCanvasUtilsStore = defineStore('canvasUtilsStore', () => {
 
         activeItem.value = clickedElement;
         activeItem.value.isActive = true;
-        canvasContextStore.renderCanvas();
 
         return { clickedItem: activeItem, actionType, cursor: getCursorFromActionType(actionType) };
     }
@@ -91,8 +93,7 @@ export const useCanvasUtilsStore = defineStore('canvasUtilsStore', () => {
             const localY = y - centerY;
 
             const matrix = [[a, c, e], [b, d, f], [0, 0, 1]];
-            const inverse = invertMatrix(matrix);
-
+            const inverse = inverseMatrix(matrix);
             x1 = localX * inverse[0][0] + localY * inverse[0][1];
             y1 = localX * inverse[1][0] + localY * inverse[1][1];
 
@@ -139,9 +140,9 @@ export const useCanvasUtilsStore = defineStore('canvasUtilsStore', () => {
     ) {
         canvasItemMouseMoveData.value.canvasItem = movingItem;
         canvasItemMouseMoveData.value.initialX = initialX;
-        canvasItemMouseMoveData.value.initialY = initialY;
-        canvasItemMouseMoveData.value.initialMouseX = initialMouseX;
-        canvasItemMouseMoveData.value.initialMouseY = initialMouseY;
+        canvasItemMouseMoveData.value.initialY = initialY
+        canvasItemMouseMoveData.value.initialMouseX = Math.round(initialMouseX * settingsStore.canvasRatio.x);
+        canvasItemMouseMoveData.value.initialMouseY = Math.round(initialMouseY * settingsStore.canvasRatio.y);
         canvasItemMouseMoveData.value.actionType = actionType;
 
         if (actionType !== CanvasItemAction.DRAG) {
@@ -166,7 +167,10 @@ export const useCanvasUtilsStore = defineStore('canvasUtilsStore', () => {
 
             if ( !canvasItem ) return;
 
-            const { offsetX, offsetY } = event;
+            const { offsetX: offsetXInitial, offsetY: offsetYInitial } = event;
+
+            const offsetX = Math.round(offsetXInitial * settingsStore.canvasRatio.x);
+            const offsetY = Math.round(offsetYInitial * settingsStore.canvasRatio.y);
 
             if (isResizing) {
                 const coordinates = {} as any;
@@ -237,7 +241,6 @@ export const useCanvasUtilsStore = defineStore('canvasUtilsStore', () => {
 
             canvasItemsStore.moveCanvasItem(canvasItem.id, x, y);
         })();
-        canvasContextStore.renderCanvas();
     }
 
     function resetCanvasItemMouseMoveAction() {
@@ -250,7 +253,7 @@ export const useCanvasUtilsStore = defineStore('canvasUtilsStore', () => {
 
         canvasItem.preview.start = offsetX;
         canvasItem.preview.id = Math.random();
-        canvasItem.start = offsetX * RemToMilliSeconds;
+        canvasItem.start = offsetX * RemToMilliSeconds / timelineScaling.value; // TODO shouldn't care about scaling (scaling should be handled by the function caller)
         canvasContextStore.renderCanvas();
         return canvasItem;
     }
@@ -260,8 +263,8 @@ export const useCanvasUtilsStore = defineStore('canvasUtilsStore', () => {
 
         if (!canvasItem) throw new Error('Item not found');
 
-        canvasItem.start = start * RemToMilliSeconds;
-        canvasItem.duration = duration * RemToMilliSeconds;
+        canvasItem.start = start * RemToMilliSeconds / timelineScaling.value; //TODO this reeks, this function shouldn't care about scaling as well
+        canvasItem.duration = duration * RemToMilliSeconds / timelineScaling.value;
         canvasItem.preview.id = Math.random();
         canvasContextStore.renderCanvas();
         return canvasItem;

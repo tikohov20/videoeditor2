@@ -28,16 +28,19 @@ export const useCanvasContextStore = defineStore('canvas/canvasContextStore', ()
         canvas.value = htmlCanvas;
         context.value = htmlCanvas.getContext("2d", {
             desynchronized: true,
-            willReadFrequently: true
+            alpha: false
         });
     }
 
-    function renderCanvas() {
+    async function renderCanvas() {
+        console.time('start render')
         if (!canvas.value || !context.value) return
 
         if (allowRendering) {
-            renderTimestamp(canvas.value, context.value, timeStore.timeStamp, canvasItemsStore.canvasItems);
+            await renderTimestamp(canvas.value, context.value, timeStore.timeStamp, canvasItemsStore.canvasItems);
         }
+
+        console.timeEnd('start render')
     }
 
     function initRenderWatchers() {

@@ -53,7 +53,7 @@ export async function exportCanvas(
     const scale = height / targetCanvas.height;
 
     for (let frameNumber = 0; frameNumber < frameNum; frameNumber++) {
-        renderTimestamp(canvas, ctx, from + frameNumber * 1000 / fps, renderItems, false, (context, renderItem) => {
+        await renderTimestamp(canvas, ctx, from + frameNumber * 1000 / fps, renderItems, false, (context, renderItem) => {
             const matrix = renderItem.matrix.scale(scale);
             context.setTransform(matrix)
         })

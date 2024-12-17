@@ -83,8 +83,8 @@ export function getIndexMatrix() {
     return getTransformationMatrix({ x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: { angle: 0, x: 0, y: 0 }});
 }
 
-export function invertMatrix(matrix: number[][]) {
-    return transpose(inv(matrix));
+export function inverseMatrix(matrix: number[][]) {
+    return inv(matrix);
 }
 
 export function isRenderItemVisible(renderItem: RenderItem, timeStamp: number): boolean {

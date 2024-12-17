@@ -11,6 +11,10 @@ const props = defineProps({
     type: Number,
     default: 0
   },
+  defaultCursor: {
+    required: false,
+    default: 'initial'
+  },
   cursor: {
     required: false,
     default: 'initial'
@@ -39,7 +43,7 @@ const offsetCopy = ref(props.offset);
 
 const computedStyles = computed(() => {
   let obj = {
-    cursor: props.cursorOnDrag ? (dragging.value ? props.cursor : 'initial') : props.cursor,
+    cursor: props.cursorOnDrag ? (dragging.value ? props.cursor : props.defaultCursor) : props.cursor,
   }
 
   if (dragging.value) {
