@@ -5,7 +5,11 @@ import { handleKeyframes } from "../keyframes";
 import { getTransformationMatrix } from "../shared/helpers.ts";
 import { number } from "mathjs";
 
-export function renderTimestamp(
+function delay(time) {
+    return new Promise(resolve => setTimeout(resolve, time));
+}
+
+export async function renderTimestamp(
     canvas: HTMLCanvasElement | OffscreenCanvas,
     context: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
     timeStamp: number,
@@ -13,12 +17,27 @@ export function renderTimestamp(
     drawTools = true,
     contextModifier?: (context: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D, renderItem: RenderItem) => void
 ) {
+
     // @ts-ignore
     const { width, height } = canvas;
     // Always fresh canvas before rendering frame
+
+    const frames = (await Promise.all(renderItems.map(async item => {
+        return {
+            id: item.id,
+            bitMap: await getFrame(timeStamp, item)
+        }
+    }))).reduce((a, b) => {
+        a[b.id] = b.bitMap;
+        return a;
+    }, {} as {[key: string]: CanvasImageSource | null | string});
+
     context.reset();
 
     for (const renderItem of renderItems) {
+        // await getFrame(timeStamp, renderItem) as ImageBitmap | VideoFrame | null;
+        // return await delay(60);
+
         if (renderItem.isHidden) continue;
 
         if(renderItem.itemType === RenderItemTypes.TEXT) {
@@ -26,10 +45,15 @@ export function renderTimestamp(
             continue;
         }
 
-        const itemFrame = getFrame(timeStamp, renderItem) as ImageBitmap | null;
-        if (!(itemFrame instanceof ImageBitmap)) {
+        const itemFrame = frames[renderItem.id];
+
+        if (!(itemFrame instanceof ImageBitmap) && !(itemFrame instanceof VideoFrame)) {
             renderItem.isVisible = false;
             continue;
+        }
+
+        if (itemFrame instanceof VideoFrame) {
+            // context.filter = "blur(10px) grayscale(100%)";
         }
 
         renderItem.isVisible = true;
@@ -64,16 +88,19 @@ export function renderTimestamp(
             }
         }
         context.setTransform(keyFrameMatrix || renderItem.matrix);
-
         // x: 0, y: 0 is top left corner, real x and y are controlled through the transformation matrix
+
         context.drawImage(itemFrame, 0, 0);
+
+
         context.globalAlpha = DefaultOpacity;
 
+        context.filter = "none";
         context.resetTransform();
         if (drawTools && renderItem.isActive) {
             drawItemEditBox(context, {...renderItem, ...keyFrameresult})
         }
-        context.resetTransform();
+        // context.resetTransform();
     }
 }
 

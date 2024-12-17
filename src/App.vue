@@ -27,7 +27,7 @@ const filesStore = useFilesStore();
 const layoutStore = useLayoutStore();
 
 const { canvasItems } = storeToRefs(canvasItemsStore);
-const { magnetise } = storeToRefs(settingsStore);
+const { magnetise, canvasContainerWidth, canvasContainerHeight } = storeToRefs(settingsStore);
 
 const canvasComponent = ref<InstanceType<typeof Canvas>>();
 const files = ref<IFile[]>([]);
@@ -57,17 +57,13 @@ window.addEventListener('keydown', function(ev: KeyboardEvent) {
   }
 });
 
-async function handleAddFileToCanvas(file: ParsedFile) {
+async function handleAddFileToCanvas(parsedFile: ParsedFile) {
   const canvasWidth = layoutStore.canvasData.width;
   const canvasHeight = layoutStore.canvasData.height;
 
-  const _file = new File([file.arrayBuffer], file.name, { type: file.fileType })
-  const canvasItem = await parse(_file, { width: canvasWidth, height: canvasHeight });
+  const canvasItem = await parse(parsedFile.file, { width: canvasWidth, height: canvasHeight });
   canvasItemsStore.addCanvasItem(canvasItem);
   actionHistoryStore.saveCanvasItemAction(canvasItem);
-
-  // const canvasItemText = await parse('Text', {width: canvasWidth, height: canvasHeight});
-  // canvasItemsStore.addCanvasItem(canvasItemText);
 }
 
 </script>
@@ -89,7 +85,7 @@ async function handleAddFileToCanvas(file: ParsedFile) {
         <div class="left-container">
           <Files @add-file-to-canvas="handleAddFileToCanvas" />
         </div>
-        <div class="player-container">
+        <div class="player-container" :style="{width: canvasContainerWidth + 'px', height: canvasContainerHeight + 'px'}">
           <Canvas v-model:cursor="cursor" ref="canvasComponent" />
         </div>
         <LayerPreviewContainer />
@@ -126,8 +122,6 @@ async function handleAddFileToCanvas(file: ParsedFile) {
     }
   }
   .player-container {
-    width: 1024px;
-    height: 576px;
     background-color: #161515;
   }
 }

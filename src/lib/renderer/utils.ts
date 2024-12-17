@@ -6,7 +6,7 @@ export function drawItemEditBox(context: CanvasRenderingContext2D | OffscreenCan
     context.beginPath();
     context.strokeStyle = "#4f85de";
     context.fillStyle = "#4f85de";
-    context.lineWidth = 2;
+    context.lineWidth = 4;
 
     context.translate(renderItem.x, renderItem.y);
 

@@ -19,10 +19,10 @@ const { tracks } = defineProps<Props>();
 
 const indicatorOffset = computed({
   get() {
-    return timeStore.timeStamp * 1e-1;
+    return timeStore.timeStampToPixels;
   },
   set(value) {
-    timeStore.incrementTimeStamp(value * 1e1);
+    timeStore.setTimeStampByPixels(value);
   }
 });
 </script>

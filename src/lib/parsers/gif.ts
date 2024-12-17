@@ -67,8 +67,8 @@ export async function parse(file: File, canvasSize: CanvasSize): Promise<RenderI
 }
 
 async function getPreviewData(previewImage: ImageData, id: number): Promise<RenderItemPreview> {
-
     const src = await urlFromImageData(previewImage);
+
     return {
         id: Math.random(),
         src,

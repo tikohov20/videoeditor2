@@ -1,15 +1,17 @@
-import { parse as parseImage, getFrame as getImageFrame } from "./image.ts";
-import { parse as parseGif, getFrame as getGifFrame } from "./gif.ts";
-import { parse as parseText, getFrame as getTextFrame } from "./text.ts";
-import { parse as parseVideo } from "./video.ts";
+import { getFrame as getImageFrame, parse as parseImage } from "./image.ts";
+import { getFrame as getGifFrame, parse as parseGif } from "./gif.ts";
+import { getFrame as getTextFrame, parse as parseText } from "./text.ts";
+import { getFrame as getVideoFrame, parse as parseVideo } from "./video.ts";
 
 import {
     CanvasSize,
     HtmlFileTypes,
     RenderItem,
     RenderItemGif,
-    RenderItemImage, RenderItemText,
-    RenderItemTypes
+    RenderItemImage,
+    RenderItemText,
+    RenderItemTypes,
+    RenderItemVideo
 } from "../shared/types.ts";
 import { isRenderItemVisible } from "../shared/helpers.ts";
 
@@ -48,6 +50,8 @@ export function getFrame(timeStamp: number, renderItem: RenderItem) {
             return getGifFrame(timeStamp, renderItem as RenderItemGif);
         case RenderItemTypes.TEXT:
             return getTextFrame(renderItem as RenderItemText)
+        case RenderItemTypes.VIDEO:
+            return getVideoFrame(timeStamp, renderItem as RenderItemVideo)
         default:
             throw "Item Type Not Supported"
     }

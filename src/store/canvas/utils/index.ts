@@ -1,8 +1,8 @@
 import { CanvasItem } from "../../../types.ts";
-
+import env from "@/environment.ts"
 //TODO config
-const CANVAS_LENGTH = 1024;
-const CANVAS_HEIGHT = 576;
+const CANVAS_LENGTH = env.canvasDefaultWidth;
+const CANVAS_HEIGHT = env.canvasDefaultHeight;
 const STICKY_MARGIN = 7;
 
 enum POSITION_ENUM {
@@ -48,6 +48,7 @@ function initGetItemStickyCanvasItemsMapping() {
     const cache: {[key: number]: { [key: string]: number[] }} = {};
 
     return function (canvasItem: CanvasItem, canvasItems: CanvasItem[]) {
+        return {};
         const filtered = canvasItems.filter((item: CanvasItem) => {
             return item.id !== canvasItem.id && canvasItem.isVisible
         });
