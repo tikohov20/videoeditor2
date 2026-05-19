@@ -13,7 +13,7 @@ const { canvasItems }     = defineProps<Props>();
 const emit                = defineEmits(['moveTrackItem', 'resizeTrackItem']);
 const timeStore           = useTimeStore();
 const { timelineScaling } = storeToRefs(timeStore);
-const scaling = computed(() => timelineScaling.value);
+const scaling = computed(() => timelineScaling.value ?? 1);
 </script>
 
 <template>

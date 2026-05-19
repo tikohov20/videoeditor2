@@ -26,7 +26,7 @@ function handleClick(e: MouseEvent) {
 
 <style lang="scss" scoped>
 .ruler {
-  height: 2rem;
+  height: 32px;
   display: inline-flex;
   :deep(.markers) {
     pointer-events: none;

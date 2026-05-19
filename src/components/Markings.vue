@@ -2,6 +2,7 @@
 import { computed } from "vue";
 import { useTimeStore } from "@/store/timeStore.ts";
 import { storeToRefs } from "pinia";
+import { createTimelineZoom, timeToPixels } from "@/core/timeline";
 
 const props = defineProps({
   end: {
@@ -23,17 +24,24 @@ const { timelineScaling } = storeToRefs(timeStore);
 const scale = computed(() => {
   return timelineScaling.value || 1;
 })
-// const nearestpower = 1 << 31 - Math.clz32(scale);
+
+const timelineZoom = computed(() => {
+  return createTimelineZoom(scale.value * 100);
+});
+
+const markerWidth = computed(() => {
+  return timeToPixels(1_000 / scale.value, timelineZoom.value);
+});
 
 const markerStyles = computed(() => {
   return {
-    width: `${6.25 * (1 + scale.value % 1)}rem`
+    width: `${markerWidth.value}px`
   }
 });
 
 const markerDividerStyles = computed(() => {
   return {
-    width: `${0.625 * (1 + scale.value % 1)}rem`
+    width: `${markerWidth.value / 10}px`
   }
 });
 
@@ -91,24 +99,23 @@ const markers = computed(() => {
 
   .marker-dividers {
     display: flex;
-    height: .75rem;
+    height: 12px;
     align-items: baseline;
   }
 
   .marker-divider {
     border-left: 1px solid rgba(255, 255, 255, 0.62);
-    //width: calc(0.625rem);
     display: block;
     flex-shrink: 0;
     flex-grow: 0;
-    height: .4rem;
+    height: 6px;
 
     &.central {
-      height: .75rem;
+      height: 12px;
     }
 
     &.middle {
-      height: .6rem;
+      height: 10px;
     }
   }
 }

@@ -158,14 +158,14 @@ function handleInput(name: string, e: HtmlInputEvent) {
 
 <style lang="scss" scoped>
 .layer-preview {
-  padding: 1rem;
+  padding: 16px;
   width:100%;
   height: 100%;
 }
 
 .layer-template {
   h2 {
-    font-size: 1rem;
+    font-size: 16px;
     font-weight: 600;
   }
 }
@@ -173,12 +173,12 @@ function handleInput(name: string, e: HtmlInputEvent) {
 .form-group {
   display: grid;
   grid-template-columns: repeat(2, auto);
-  row-gap: 1rem;
-  column-gap: 1.5rem;
+  row-gap: 16px;
+  column-gap: 24px;
   .form-item {
     label {
-      line-height: 2rem;
-      font-size: 0.875rem;
+      line-height: 32px;
+      font-size: 14px;
       font-weight: 500;
     }
 
@@ -193,8 +193,8 @@ function handleInput(name: string, e: HtmlInputEvent) {
   justify-content: space-between;
 
   label, a {
-    line-height: 2rem;
-    font-size: 0.875rem;
+    line-height: 32px;
+    font-size: 14px;
   }
 
   a {
@@ -203,8 +203,8 @@ function handleInput(name: string, e: HtmlInputEvent) {
 }
 
 .add-keyframe-button {
-  margin-top: 1rem;
-  padding: .5rem;
+  margin-top: 16px;
+  padding: 8px;
 
   &:hover {
     border-color: $blue;

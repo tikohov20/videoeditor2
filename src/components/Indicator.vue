@@ -23,7 +23,7 @@ const markerOffset = computed({
 
 const markerStyle = computed(() => {
   return {
-    transform: `translate3d(${props.modelValue / 16}rem, 0, 0)`
+    transform: `translate3d(${props.modelValue}px, 0, 0)`
   }
 });
 

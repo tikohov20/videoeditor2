@@ -140,7 +140,7 @@ async function handleAddFileToCanvas(parsedFile: ParsedFile) {
     grid-template-columns: auto 1024px 300px;
 
     .player-hat {
-      height: 3rem;
+      height: 48px;
       margin: 0 auto;
       width: 100%;
       border: 1px solid #555555;
@@ -158,7 +158,7 @@ async function handleAddFileToCanvas(parsedFile: ParsedFile) {
   .layers {
     display: grid;
     width: 100%;
-    grid-template-columns: 25rem auto;
+    grid-template-columns: 400px auto;
   }
 }
 .left-container {

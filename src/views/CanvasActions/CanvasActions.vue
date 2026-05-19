@@ -63,7 +63,7 @@ function onPlay() {
   .right-actions, .center-actions {
     > a {
       @include icon-button();
-      margin-right: 1rem;
+      margin-right: 16px;
     }
   }
 }

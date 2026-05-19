@@ -15,7 +15,7 @@
   align-items: $align;
 }
 
-@mixin icon-container($width: 1rem) {
+@mixin icon-container($width: 16px) {
   @include flex-center;
 
   width: $width;
@@ -26,13 +26,13 @@
   transition: $seconds $mode;
 }
 
-@mixin icon-button($width: 2rem, $height: 2rem) {
+@mixin icon-button($width: 32px, $height: 32px) {
   @include flex-center();
   @include transition();
   width: $width;
   height: $height;
   color: $color-primary-dark;
-  border-radius: 0.4rem;
+  border-radius: 6px;
   cursor: pointer;
   &:hover {
     background-color: #2f2e2e;

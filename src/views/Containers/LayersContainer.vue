@@ -21,7 +21,7 @@ const { canvasItems } = storeToRefs(canvasItemsStore);
 .layers-container {
   @include user-select-none;
   .layer-hat {
-    height: 2rem;
+    height: 32px;
     //opacity: .2;
     background: #202020;
   }

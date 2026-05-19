@@ -117,29 +117,29 @@ function addOrRemoveKeyframe() {
 <style lang="scss" scoped>
 .layer-action-transform-actions {
   display: grid;
-  grid-template-columns: 1rem auto auto;
-  grid-column-gap: .5rem;
-  //row-gap: 1rem;
-  //column-gap: 1.5rem;
+  grid-template-columns: 16px auto auto;
+  grid-column-gap: 8px;
+  //row-gap: 16px;
+  //column-gap: 24px;
 
   .icon {
     color: $color-primary-dark;
     margin-top: auto;
-    padding-bottom: 0.2rem;
+    padding-bottom: 3px;
   }
 
   > div {
     width: 100%;
     height: $timelineLayerHeight;
     label {
-      line-height: 1.1rem;
-      font-size: 0.75rem;
+      line-height: 18px;
+      font-size: 12px;
       display: block;
     }
 
     input {
-      padding: .25rem;
-      //margin-top: .25rem;
+      padding: 4px;
+      //margin-top: 4px;
     }
   }
 }

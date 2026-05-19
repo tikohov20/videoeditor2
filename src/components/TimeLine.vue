@@ -43,7 +43,7 @@ const indicatorOffset = computed({
 <style lang="scss" scoped>
 .timeline {
   height: 100%;
-  font-size: .625rem;
+  font-size: 10px;
   overflow-x: auto;
   width: 100%;
   background: #242424;

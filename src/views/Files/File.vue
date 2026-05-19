@@ -28,7 +28,7 @@ const emit = defineEmits(['doubleClick'])
   flex: 1 0 50%;
   max-width: 50%;
   flex-shrink: 0;
-  padding: .2rem;
+  padding: 3px;
   border: 1px solid transparent;
   &:hover {
     .file-preview-figure {
@@ -51,7 +51,7 @@ const emit = defineEmits(['doubleClick'])
     right: 0;
     backdrop-filter: blur(10px);
     z-index: 1;
-    padding: .25rem;
+    padding: 4px;
     background: #00000080;
 
     opacity: 0;

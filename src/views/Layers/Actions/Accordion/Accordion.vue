@@ -58,11 +58,11 @@ const secondExpanded = ref(false);
 
 <style scoped lang="scss">
 .accordion {
-  padding: 0 1rem;
+  padding: 0 16px;
   :deep(.accordion-heading-icon) {
     @include transition;
-    @include icon-container(1rem);
-    margin-right: .5rem;
+    @include icon-container(16px);
+    margin-right: 8px;
     color: $color-primary-dark;
   }
   :deep(.accordion-heading) {

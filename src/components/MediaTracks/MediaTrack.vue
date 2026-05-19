@@ -38,21 +38,21 @@ const leftPixels = computed(() => {
 });
 
 const left = computed(() => {
-  return leftPixels.value / 16;
+  return leftPixels.value;
 });
 
 const width = computed(() => {
-  return timeToPixels(canvasItem.value.duration, timelineZoom.value) / 16;
+  return timeToPixels(canvasItem.value.duration, timelineZoom.value);
 });
 
 const resizing = ref(false) as Ref <ResizeDirection|boolean>
 
 const mediaTrackItemStyles = computed(() => {
   return {
-    width: `${width.value}rem`,
-    transform: `translateX(${left.value}rem)`,
+    width: `${width.value}px`,
+    transform: `translateX(${left.value}px)`,
     backgroundImage: `url(${track.value.src})`,
-    backgroundSize: `${track.value.size}rem`,
+    backgroundSize: `${track.value.size}px`,
   }
 });
 
@@ -144,14 +144,14 @@ function handleKeyframeClick(time: number) {
 }
 .media-track-item-resize-right {
   position: absolute;
-  width: .5rem;
+  width: 8px;
   top: 0;
   bottom: 0;
   right: 0;
 }
 .media-track-item-resize-left {
   position: absolute;
-  width: .5rem;
+  width: 8px;
   top: 0;
   bottom: 0;
   left: 0;
