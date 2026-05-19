@@ -30,6 +30,38 @@ The right approach is feature-by-feature:
 5. Verify build/tests.
 6. Move to the next feature.
 
+## Current Rewrite Progress
+
+Recent completed cleanup:
+
+- Added `src/core/project` as the first serializable project/layer model module.
+- Added `src/core/timeline` with pure, tested timeline helpers:
+  - `createTimelineZoom`
+  - `timeToPixels`
+  - `pixelsToTime`
+  - `durationToPixels`
+  - `moveClip`
+  - `trimClip`
+- Refactored `src/store/timeStore.ts` to use the pure timeline conversion helpers.
+- Refactored timeline clip move/trim flow so the component boundary converts pixels to milliseconds and `canvasUtilsStore` applies `moveClip` / `trimClip`.
+- Removed active `rem` usage from `src` and `test`; timeline UI and styling now use pixels.
+- Added `test/tsconfig.json` so VS Code recognizes spec files and Vitest globals.
+- Excluded `legacy/**` from Vitest because legacy files are reference material, not active tests.
+
+Validated commands after these changes:
+
+```bash
+npm test -- --run
+npx vue-tsc -p test/tsconfig.json --noEmit
+npm run build
+```
+
+Important current state:
+
+- `src/store/**` is still the legacy Pinia store layer.
+- `src/stores/editorStore.ts` is newer rewrite scaffolding and uses `src/core/project`.
+- `src/core/**` is the preferred home for pure rewrite logic.
+
 ## Current Prototype Mental Model
 
 The central concept is `RenderItem` in `src/lib/shared/types.ts`.
@@ -95,6 +127,32 @@ Important files to inspect:
 - `src/components/MediaTracks/MediaTrack.vue`: timeline clip UI.
 - `src/views/Canvas/Canvas.vue`: canvas DOM and mouse events.
 - `src/views/Layers/Actions/Transform/Transform.vue`: transform controls and keyframe button.
+
+## Brief Current Project Structure
+
+```text
+src/
+  App.vue                         Prototype app shell and top-level wiring.
+  core/
+    project/                      New pure project/layer model.
+    timeline/                     New pure timeline conversion and clip timing helpers.
+  store/                          Legacy Pinia stores used by the current prototype.
+  stores/                         Newer rewrite-oriented Pinia store scaffolding.
+  lib/
+    parsers/                      Legacy file parsing and media decoding entry points.
+    renderer/                     Legacy canvas renderer.
+    keyframes/                    Legacy keyframe interpolation.
+    export/                       Legacy MP4 export pipeline.
+    shared/                       Legacy shared types/helpers, including RenderItem.
+  components/                     Timeline, upload, ruler, indicator, draggable UI.
+  views/                          Canvas, files, layer controls, layout containers.
+test/
+  core/                           Pure rewrite module tests.
+  store/                          Legacy store behavior tests.
+  stores/                         Newer rewrite store tests.
+  components/                     Vue component smoke tests.
+legacy/                           Reference copy of the earlier prototype.
+```
 
 ## Media Parsing Behavior To Preserve
 
@@ -235,15 +293,13 @@ Current behavior:
 
 Current problem:
 
-The app mixes milliseconds, pixels, and rems in several places. The rewrite should use milliseconds internally and convert to pixels only at the UI boundary.
+The app previously mixed milliseconds, pixels, and rems in several places. Active code has now been moved away from rem units, but the rewrite rule remains: use milliseconds internally and convert to pixels only at the UI boundary.
 
-Recommended core helpers:
+Current timeline integration:
 
-```ts
-timeToPixels(timeMs, zoom)
-pixelsToTime(px, zoom)
-durationToPixels(durationMs, zoom)
-```
+- `src/store/timeStore.ts` uses `src/core/timeline` for playhead pixel/time conversion.
+- `src/components/MediaTracks/MediaTrack.vue` converts drag pixel deltas into milliseconds before emitting events.
+- `src/store/canvas/canvasUtilsStore.ts` uses `moveClip` and `trimClip` for timeline clip updates.
 
 ## Keyframe Behavior To Preserve
 
@@ -359,6 +415,123 @@ interface RuntimeMediaRegistry {
 
 Do not store `ImageBitmap`, `VideoFrame`, `File`, or decoder instances in the serializable project document.
 
+## Store Review And Cleanup Plan
+
+Current active stores:
+
+- `src/store/canvasItemsStore.ts`
+  - Owns the mutable `RenderItem[]`.
+  - Mixes serializable layer data with runtime objects such as `bitMap`, preview data, `DOMMatrix`, scale values, UI flags, and keyframes.
+  - Performs hydration by fetching bundled assets and reparsing files.
+  - Recomputes transform matrices inside store actions.
+- `src/store/canvas/canvasUtilsStore.ts`
+  - Owns canvas selection, hit testing, drag sessions, resize sessions, timeline move/trim, snapping, and direct keyframe mutation.
+  - Imports other stores and triggers rendering through `canvasContextStore`.
+  - Already partially improved for timeline move/trim by delegating to `src/core/timeline`.
+- `src/store/canvas/canvasContextStore.ts`
+  - Owns canvas refs, offscreen canvas, render watchers, and calls `renderTimestamp`.
+  - Imports the native `canvas` package as a fallback, which creates brittle test/runtime coupling.
+- `src/store/filesStore.ts`
+  - Parses uploaded files directly and stores `File` objects.
+  - Duplicates parse work with add-to-canvas flow in `App.vue`.
+  - Hydration reparses assets and recreates previews.
+- `src/store/timeStore.ts`
+  - Owns current time and timeline zoom.
+  - Now delegates conversion math to `src/core/timeline`.
+  - Still needs clamp/range behavior for negative time and optional timeline duration bounds.
+- `src/store/actionHistoryStore.ts`
+  - Stores history as cloned full `CanvasItem` objects.
+  - Clones runtime media and render state risks, and add/remove semantics are unclear.
+  - Should be replaced with command-based or patch-based history over serializable project state.
+- `src/store/canvas/canvasItems/keyFramesStore.ts` and `src/store/keyFrameStore.ts`
+  - Duplicate keyframe ownership.
+  - One mirrors keyframes that already live on canvas items, the other is mostly detached.
+  - These should collapse into one project/keyframe command path.
+- `src/store/layout/layoutStore.ts`
+  - Stores canvas dimensions and per-layer track heights.
+  - Track height defaults can be undefined and should be explicit.
+  - Canvas dimensions should eventually live in the project document; measured UI layout should be editor/UI state.
+- `src/store/settingsStore.ts`
+  - Stores magnet snapping and canvas container sizing.
+  - `canvasWidth` and `canvasHeight` refs are currently not returned, so `canvasRatio` can only use initial internal values.
+  - Split persistent editor settings from measured viewport/container state.
+- `src/stores/editorStore.ts`
+  - Newer rewrite scaffold over `src/core/project`.
+  - Good direction: store serializable project state and selection by ID.
+  - Needs to grow by dispatching pure project commands, not by copying legacy store behavior.
+
+Potential removals:
+
+- Remove `isActive` from layers/render items; selection belongs in editor state as selected layer ID.
+- Remove duplicated `isVisible` / `isHidden`; use one `visible` boolean in the serializable layer model.
+- Remove `matrix`, `scaleX`, and `scaleY` from stored layer state; compute render transforms/instructions when needed.
+- Remove runtime media (`bitMap`, GIF frame arrays, video frame extractor functions, `File`) from serializable stores.
+- Remove `preview` from layer state; preview belongs to asset metadata or a runtime thumbnail cache.
+- Remove duplicate keyframe stores after keyframes move into the project model.
+- Remove the native `canvas` dependency from app/test store imports; keep browser canvas concerns behind adapters.
+- Remove direct `Math.random()` IDs from store updates; use deterministic ID helpers where possible and avoid preview ID churn as a re-render trigger.
+
+Store decoupling priorities:
+
+1. Move layer mutation into pure project commands:
+   - rename layer
+   - set visibility
+   - set transform
+   - move layer timing
+   - trim layer timing
+   - add/remove/update keyframe
+2. Split media import into:
+   - serializable `Asset` metadata
+   - runtime media registry/cache
+   - preview/thumbnail generation
+3. Move canvas hit testing, resize math, drag math, and snapping into `src/core/geometry` pure helpers.
+4. Replace render watchers with an explicit render scheduler/service outside project stores.
+5. Replace undo/redo snapshots with command history or immutable patches over serializable project state.
+6. Keep Pinia stores thin: state plus dispatching tested core commands.
+
+Store tests to add before deeper rewrites:
+
+- `canvasItemsStore`
+  - adding/removing items preserves order and selection expectations.
+  - hide/show uses a single visibility concept.
+  - rename ignores missing IDs and updates existing IDs.
+  - transform update recomputes expected transform behavior or delegates to a pure helper.
+  - moving/resizing with keyframes edits the intended keyframe only.
+- `canvasUtilsStore`
+  - click selection chooses the topmost visible item.
+  - hidden/invisible items are skipped during hit testing.
+  - rotated/scaled hit testing works at center, edge, and outside points.
+  - drag session state resets after mouse up.
+  - snapping calls pure snapping helpers only when magnet is enabled.
+  - timeline move/trim remains millisecond-based and clamps invalid values.
+- `canvasContextStore`
+  - setup stores canvas/context refs.
+  - render is skipped when rendering is disabled or context is missing.
+  - watchers call render on time/project changes without importing native canvas in unit tests.
+- `filesStore`
+  - supported file types produce asset metadata and preview.
+  - unsupported file types produce a typed error.
+  - parse failures do not leave partial store entries.
+  - object URLs are revoked when assets are removed.
+- `timeStore`
+  - pixel/time conversions preserve round trips for multiple zooms.
+  - zoom in/out clamps to min/max values.
+  - timestamp setting clamps at zero and optional project duration.
+- `actionHistoryStore`
+  - undo after add removes the added layer.
+  - undo after transform restores only serializable layer fields.
+  - redo behavior should be defined before implementing.
+  - runtime media objects are never cloned into history.
+- keyframe stores / future keyframe commands
+  - add first keyframe creates baseline at time 0 when needed.
+  - remove keyframe cleans up empty keyframe arrays.
+  - editing transform at an existing keyframe updates keyframe values, not base layer.
+  - interpolation is covered in pure `src/core/keyframes` tests.
+- `layoutStore` / `settingsStore`
+  - default canvas/container dimensions are explicit.
+  - canvas ratio updates when container or project canvas size changes.
+  - track height lookup has a safe default for missing layer IDs.
+
 ## Core Rewrite Rules
 
 - The canvas is the primary rendering surface.
@@ -368,7 +541,8 @@ Do not store `ImageBitmap`, `VideoFrame`, `File`, or decoder instances in the se
 - UI state should not be mixed into layer state.
 - Export should use the same renderer as preview.
 - Time should be milliseconds internally.
-- Pixel/rem conversion should happen only in UI.
+- Pixel conversion should happen only in UI boundaries.
+- Do not reintroduce rem-based timeline math.
 - Start small and verify after every feature.
 
 ## Suggested MVP Feature Order
@@ -406,6 +580,10 @@ Current tests cover:
 - Time store increment behavior.
 - Some snapping behavior.
 - Basic media track rendering.
+- Project model creation and selection.
+- Pure timeline conversion and clip move/trim behavior.
+- Store-level timeline move/trim integration.
+- Newer editor store selection behavior.
 
 They are useful as behavioral clues, but should not be the final test strategy.
 
