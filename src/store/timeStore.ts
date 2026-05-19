@@ -1,23 +1,23 @@
 import { defineStore } from "pinia";
 import { computed, ref } from "vue";
+import { createTimelineZoom, pixelsToTime, timeToPixels } from "@/core/timeline";
 
 export enum Scale {
     IN = 'in',
     OUT = 'out'
 }
-
 export const useTimeStore = defineStore('timeStore', () => {
     const timeStamp = ref(0);
-    const timelineScaling = ref(2);
-
+    const timelineScaling = ref(1);
+    const timelineZoom = computed(() => {
+        return createTimelineZoom(timelineScaling.value * 100);
+    });
     function incrementTimeStamp(increment: number = 1) {
         timeStamp.value += increment;
     }
-
     function setTimeStampByPixels(pixels: number = 0) {
-        timeStamp.value = pixels * 1e1 / timelineScaling.value;
+        timeStamp.value = pixelsToTime(pixels, timelineZoom.value);
     }
-
     function updateScaling(scale: Scale) {
         switch (scale) {
             case Scale.IN:
@@ -27,24 +27,15 @@ export const useTimeStore = defineStore('timeStore', () => {
                 timelineScaling.value /= 2;
         }
     }
-
     const timeStampToPixels = computed(() => {
-        return timeStamp.value * timelineScaling.value * 1e-1
+        return timeToPixels(timeStamp.value, timelineZoom.value);
     })
-
-    const timeStampToRems = computed(() => {
-        return timeStampToPixels.value / 16
-    })
-
     return {
         timeStamp,
         timelineScaling,
-
         timeStampToPixels,
-        timeStampToRems,
-
         incrementTimeStamp,
         setTimeStampByPixels,
-        updateScaling
+        updateScaling,
     }
 })

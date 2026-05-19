@@ -4,6 +4,7 @@ import { storeToRefs } from "pinia";
 
 import { useLayoutStore } from "@/store/layout/layoutStore.ts";
 import { useTimeStore } from "@/store/timeStore.ts";
+import { createTimelineZoom, pixelsToTime, timeToPixels } from "@/core/timeline";
 
 import { CanvasItem, TrackItem } from "@/types.ts";
 import { ResizeDirection } from "./MediaTracksTypes.ts";
@@ -27,10 +28,21 @@ const timeStore = useTimeStore();
 const { timeStamp } = storeToRefs(timeStore);
 
 const offset = ref(0);
-const left = ref(canvasItem.value.start * scaling.value  / 160);
+
+const timelineZoom = computed(() => {
+  return createTimelineZoom(scaling.value * 100);
+});
+
+const leftPixels = computed(() => {
+  return timeToPixels(canvasItem.value.start, timelineZoom.value);
+});
+
+const left = computed(() => {
+  return leftPixels.value / 16;
+});
 
 const width = computed(() => {
-  return canvasItem.value.duration * scaling.value / 160;
+  return timeToPixels(canvasItem.value.duration, timelineZoom.value) / 16;
 });
 
 const resizing = ref(false) as Ref <ResizeDirection|boolean>
@@ -56,28 +68,18 @@ const height = computed(() => {
 });
 
 function handleDrag(e: number) {
-  const offsetX = left.value + e / 16 < 0 ? 0 : left.value + e / 16;
-  emit('moveTrackItem', track.value.renderItemId, offsetX);
-  // moveTrackItem(track.renderItemId, offsetX); // TODO emit event and capture on top
-  // we should have some separation of concerns regarding store usage e.g only some type of components can access the store.
+  const startPixels = Math.max(0, leftPixels.value + e);
+  emit('moveTrackItem', track.value.renderItemId, pixelsToTime(startPixels, timelineZoom.value));
 }
 
 function resize(e: number) {
-  let _left = 0;
-  let _width = 0;
-
   switch (resizing.value) {
     case ResizeDirection.Left:
-      _left = left.value + e / 16;
-      _width = width.value - e / 16;
+      emit('resizeTrackItem', track.value.renderItemId, 'start', pixelsToTime(e, timelineZoom.value));
       break;
     case ResizeDirection.Right:
-      _width = width.value + e / 16;
-      _left = left.value;
+      emit('resizeTrackItem', track.value.renderItemId, 'end', pixelsToTime(e, timelineZoom.value));
   }
-
-  emit('resizeTrackItem', track.value.renderItemId, _left, _width);
-  // resizeTrackItem(track.renderItemId, _left, _width); // TODO move one layer or 2 layers up
 }
 
 function handleKeyframeClick(time: number) {

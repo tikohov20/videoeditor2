@@ -34,8 +34,8 @@ const indicatorOffset = computed({
     <MediaTracks
         :canvasItems="state.canvasItems"
         :tracks="tracks"
-        @resizeTrackItem="(id, left, width) => canvasUtilsStore.resizeTrackItem(id, left, width)"
-        @moveTrackItem="(id, offsetX) => canvasUtilsStore.moveTrackItem(id, offsetX)"
+        @resizeTrackItem="(id, edge, deltaMs) => canvasUtilsStore.resizeTrackItem(id, edge, deltaMs)"
+        @moveTrackItem="(id, startMs) => canvasUtilsStore.moveTrackItem(id, startMs)"
     />
   </div>
 </template>

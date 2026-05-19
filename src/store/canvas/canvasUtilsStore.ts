@@ -3,12 +3,13 @@ import { useCanvasItemsStore } from "../canvasItemsStore.ts";
 import { Ref, ref } from "vue";
 import { CanvasItem, CanvasItemAction } from "@/types.ts";
 import { inverseMatrix } from "@/lib/shared/helpers.ts";
-import { RemToMilliSeconds } from "@/lib/shared/types.ts";
 import { stickCanvasItemToImportantPositions } from "./utils";
 import { useSettingsStore } from "@/store/settingsStore.ts";
 import { useTimeStore } from "@/store/timeStore.ts";
 import { handleKeyframes } from "@/lib/keyframes";
 import { useCanvasContextStore } from "@/store/canvas/canvasContextStore.ts";
+import { moveClip, trimClip } from "@/core/timeline";
+import type { TrimEdge } from "@/core/timeline";
 
 //TODO don't like the name...
 export const useCanvasUtilsStore = defineStore('canvasUtilsStore', () => {
@@ -19,7 +20,7 @@ export const useCanvasUtilsStore = defineStore('canvasUtilsStore', () => {
 
     const { canvasItems } = storeToRefs(canvasItemsStore);
     const { magnetise } = storeToRefs(settingsStore);
-    const { timeStamp, timelineScaling } = storeToRefs(timeStore);
+    const { timeStamp } = storeToRefs(timeStore);
     const activeItem = ref<CanvasItem | null>(null);
 
     const canvasItemMouseMoveData = ref(getDefaultCanvasItemMouseMoveData());
@@ -247,24 +248,35 @@ export const useCanvasUtilsStore = defineStore('canvasUtilsStore', () => {
         canvasItemMouseMoveData.value = getDefaultCanvasItemMouseMoveData();
     }
 
-    function moveTrackItem(id: number, offsetX: number): CanvasItem {
+    function moveTrackItem(id: number, startMs: number): CanvasItem {
         const canvasItem = canvasItemsStore.canvasItem(id)
         if (!canvasItem) throw new Error('Item not found');
 
-        canvasItem.preview.start = offsetX;
+        const timing = moveClip({
+            startMs: canvasItem.start,
+            durationMs: canvasItem.duration,
+        }, startMs);
+
+        canvasItem.preview.start = timing.startMs;
         canvasItem.preview.id = Math.random();
-        canvasItem.start = offsetX * RemToMilliSeconds / timelineScaling.value; // TODO shouldn't care about scaling (scaling should be handled by the function caller)
+        canvasItem.start = timing.startMs;
         canvasContextStore.renderCanvas();
         return canvasItem;
     }
 
-    function resizeTrackItem(id: number, start: number, duration: number): CanvasItem {
+    function resizeTrackItem(id: number, edge: TrimEdge, deltaMs: number): CanvasItem {
         const canvasItem = canvasItemsStore.canvasItem(id);
 
         if (!canvasItem) throw new Error('Item not found');
 
-        canvasItem.start = start * RemToMilliSeconds / timelineScaling.value; //TODO this reeks, this function shouldn't care about scaling as well
-        canvasItem.duration = duration * RemToMilliSeconds / timelineScaling.value;
+        const timing = trimClip({
+            startMs: canvasItem.start,
+            durationMs: canvasItem.duration,
+        }, edge, deltaMs);
+
+        canvasItem.start = timing.startMs;
+        canvasItem.duration = timing.durationMs;
+        canvasItem.preview.start = timing.startMs;
         canvasItem.preview.id = Math.random();
         canvasContextStore.renderCanvas();
         return canvasItem;

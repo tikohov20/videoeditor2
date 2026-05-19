@@ -9,14 +9,11 @@ interface Props {
   tracks: TrackItems,
   canvasItems: CanvasItems
 }
-
-const { canvasItems } = defineProps<Props>();
-const emit            = defineEmits(['moveTrackItem', 'resizeTrackItem']);
-
+const { canvasItems }     = defineProps<Props>();
+const emit                = defineEmits(['moveTrackItem', 'resizeTrackItem']);
 const timeStore           = useTimeStore();
 const { timelineScaling } = storeToRefs(timeStore);
-const scaling = computed(() => timelineScaling.value ?? 2);
-
+const scaling = computed(() => timelineScaling.value);
 </script>
 
 <template>
@@ -27,8 +24,8 @@ const scaling = computed(() => timelineScaling.value ?? 2);
         :key="canvasItem.preview.id"
         :track="canvasItem.preview"
         :canvasItem="canvasItem"
-        @moveTrackItem="(id, offsetX) => emit('moveTrackItem', id, offsetX)"
-        @resizeTrackItem="(id, left, width) => emit('resizeTrackItem', id, left, width)"
+        @moveTrackItem="(id, startMs) => emit('moveTrackItem', id, startMs)"
+        @resizeTrackItem="(id, edge, deltaMs) => emit('resizeTrackItem', id, edge, deltaMs)"
     />
   </div>
 </template>
