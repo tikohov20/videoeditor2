@@ -42,8 +42,7 @@ const emit = defineEmits(['doubleClick'])
   padding-top: 55%;
   position: relative;
   background: rgb(47 47 47);
-  user-select: none;
-  -webkit-user-select: none;
+  @include user-select-none;
   transition: border 0.2s;
   .file-name {
     position: absolute;
@@ -92,8 +91,7 @@ const emit = defineEmits(['doubleClick'])
     top: 0;
     transform: translate(-50%);
     height: 100%;
-    user-select: none;
-    -webkit-user-select: none;
+    @include user-select-none;
     max-width: 100%;
     object-fit: cover;
   }

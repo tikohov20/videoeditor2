@@ -42,8 +42,6 @@ async function parseMp4File(file: File) {
     }
 }
 
-const sleep = (delay) => new Promise((resolve) => setTimeout(resolve, delay))
-
 async function getFrameExtractor(file: File, samples: any[], config: any) {
     if (config.codedHeight > 1440) {
         throw new Error("Video too large...");

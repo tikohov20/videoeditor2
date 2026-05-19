@@ -48,9 +48,8 @@ function initGetItemStickyCanvasItemsMapping() {
     const cache: {[key: number]: { [key: string]: number[] }} = {};
 
     return function (canvasItem: CanvasItem, canvasItems: CanvasItem[]) {
-        return {};
         const filtered = canvasItems.filter((item: CanvasItem) => {
-            return item.id !== canvasItem.id && canvasItem.isVisible
+            return item.id !== canvasItem.id && item.isVisible
         });
 
         /**
@@ -63,19 +62,27 @@ function initGetItemStickyCanvasItemsMapping() {
          */
         cache[canvasItem.id] = {
             [POSITION_ENUM.LEFT]: [...filtered.reduce((previousValue, currentValue) => {
-                previousValue.push(...previousValue, currentValue.x, currentValue.x + currentValue.width);
+                previousValue.push(
+                    currentValue.x,
+                    currentValue.x + currentValue.width,
+                    currentValue.x + currentValue.width / 2 - canvasItem.width / 2
+                );
                 return previousValue;
             }, [] as any[])],
             [POSITION_ENUM.RIGHT]: [...filtered.reduce((previousValue, currentValue) => {
-                previousValue.push(...previousValue, currentValue.x - canvasItem.width, currentValue.x + currentValue.width - canvasItem.width);
+                previousValue.push(currentValue.x - canvasItem.width, currentValue.x + currentValue.width - canvasItem.width);
                 return previousValue;
             }, [] as any[])],
             [POSITION_ENUM.BOTTOM]: [...filtered.reduce((previousValue, currentValue) => {
-                previousValue.push(...previousValue, currentValue.y, currentValue.y + currentValue.height);
+                previousValue.push(
+                    currentValue.y,
+                    currentValue.y + currentValue.height,
+                    currentValue.y + currentValue.height / 2 - canvasItem.height / 2
+                );
                 return previousValue;
             }, [] as any[])],
             [POSITION_ENUM.TOP]: [...filtered.reduce((previousValue, currentValue) => {
-                previousValue.push(...previousValue, currentValue.y - canvasItem.height, currentValue.y + currentValue.height - canvasItem.height);
+                previousValue.push(currentValue.y - canvasItem.height, currentValue.y + currentValue.height - canvasItem.height);
                 return previousValue;
             }, [] as any[])]
         }
@@ -96,14 +103,14 @@ export const stickCanvasItemToImportantPositions = (x: number, y: number, canvas
         for (let item in mapping) {
             if (item.split('-')[0] === 'x') {
                 mapping[item]?.forEach(value => {
-                    if(x > value - STICKY_MARGIN && x < value + STICKY_MARGIN) {
+                    if(Math.abs(x - value) <= STICKY_MARGIN) {
                         _x = value;
                     }
                 })
             }
             if (item.split('-')[0] === 'y') {
                 mapping[item]?.forEach(value => {
-                    if(y > value - STICKY_MARGIN && y < value + STICKY_MARGIN) {
+                    if(Math.abs(y - value) <= STICKY_MARGIN) {
                         _y = value;
                     }
                 })

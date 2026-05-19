@@ -1,7 +1,6 @@
 <script setup lang="ts">
-import Layer from "../Layer.vue";
 import { CanvasItems } from "../../../types.ts";
-import { onMounted, ref, toRefs, watch } from "vue";
+import { ref, toRefs, watch } from "vue";
 import { ResizeObserverEntry, useResizeObserver } from "@vueuse/core";
 import { useLayoutStore } from "@/store/layout/layoutStore.ts";
 import { number } from "mathjs";

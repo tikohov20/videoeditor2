@@ -12,7 +12,10 @@ const { removeCanvasItem, hideCanvasItem, updateCanvasItemName } = useCanvasItem
 const { layer } = defineProps<Props>();
 
 function handleSave(e: FocusEvent, layer: CanvasItem) {
-  updateCanvasItemName(layer.id, e.target?.innerText);
+  const target = e.target;
+  if (!(target instanceof HTMLElement)) return;
+
+  updateCanvasItemName(layer.id, target.innerText);
 }
 
 </script>

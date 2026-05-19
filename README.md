@@ -1,18 +1,53 @@
-# Vue 3 + TypeScript + Vite
+# VideoEditor
 
-This template should help get you started developing with Vue 3 and TypeScript in Vite. The template uses Vue 3 `<script setup>` SFCs, check out the [script setup docs](https://v3.vuejs.org/api/sfc-script-setup.html#sfc-script-setup) to learn more.
+Browser-first video editor built with Vue 3, TypeScript, Pinia, Canvas, WebCodecs, and Vite.
 
-## Recommended IDE Setup
+The current project is being prepared for an open-source MVP. It can import media, arrange layers on a canvas/timeline, edit basic transforms, add keyframes, preview playback, and export an MP4 in browsers with WebCodecs support.
 
-- [VS Code](https://code.visualstudio.com/) + [Volar](https://marketplace.visualstudio.com/items?itemName=Vue.volar) (and disable Vetur) + [TypeScript Vue Plugin (Volar)](https://marketplace.visualstudio.com/items?itemName=Vue.vscode-typescript-vue-plugin).
+## MVP Scope
 
-## Type Support For `.vue` Imports in TS
+- Import images, GIFs, and supported video files.
+- Place imported media on a 1024x576 canvas.
+- Move, resize, rotate, hide, rename, and reorder layers.
+- Edit layer timing on a timeline.
+- Add transform keyframes.
+- Preview playback in-browser.
+- Export a short MP4 render.
 
-TypeScript cannot handle type information for `.vue` imports by default, so we replace the `tsc` CLI with `vue-tsc` for type checking. In editors, we need [TypeScript Vue Plugin (Volar)](https://marketplace.visualstudio.com/items?itemName=Vue.vscode-typescript-vue-plugin) to make the TypeScript language service aware of `.vue` types.
+Non-goals for the first public MVP:
 
-If the standalone TypeScript plugin doesn't feel fast enough to you, Volar has also implemented a [Take Over Mode](https://github.com/johnsoncodehk/volar/discussions/471#discussioncomment-1361669) that is more performant. You can enable it by the following steps:
+- Cloud storage, accounts, collaboration, or server-side rendering.
+- Multi-project persistence.
+- Advanced audio editing.
+- Effects/plugin marketplace.
+- Cross-browser export parity where WebCodecs is unavailable.
 
-1. Disable the built-in TypeScript Extension
-   1. Run `Extensions: Show Built-in Extensions` from VSCode's command palette
-   2. Find `TypeScript and JavaScript Language Features`, right click and select `Disable (Workspace)`
-2. Reload the VSCode window by running `Developer: Reload Window` from the command palette.
+## Development
+
+```bash
+npm install
+npm run dev
+```
+
+Useful checks:
+
+```bash
+npm test -- --run
+npm run build
+```
+
+## Rewrite Direction
+
+The rewrite should preserve the product idea, not the current internal architecture. The next version should split the editor into a pure project model, a deterministic render engine, media adapters, export adapters, and Vue UI shells.
+
+See [docs/MVP_REWRITE_PLAN.md](docs/MVP_REWRITE_PLAN.md) for the proposed release path.
+
+## Open Source Readiness
+
+Before the first public release:
+
+- Choose and add a license.
+- Add contribution guidelines.
+- Add browser support notes for WebCodecs and MP4 export.
+- Replace bundled/demo assets if their licensing is unclear.
+- Add end-to-end smoke tests for import, edit, playback, and export.

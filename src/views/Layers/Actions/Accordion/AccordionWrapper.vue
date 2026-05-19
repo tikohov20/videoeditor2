@@ -39,8 +39,7 @@ const emit = defineEmits(['update:visible', 'delete-layer']);
   @include flex-container;
 
   .accordion-title-icon {
-    @include icon-container(1rem);
-    color: $color-primary-dark;
+    @include icon-button();
   }
 }
 </style>

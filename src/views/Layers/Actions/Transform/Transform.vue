@@ -5,7 +5,6 @@ import { number } from "mathjs";
 import { useTimeStore } from "@/store/timeStore.ts";
 import { computed } from "vue";
 import { faClock } from "@fortawesome/free-regular-svg-icons";
-import { faClock as faClockSolid } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
 
 interface Props {

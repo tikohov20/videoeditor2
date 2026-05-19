@@ -5,9 +5,6 @@ import { handleKeyframes } from "../keyframes";
 import { getTransformationMatrix } from "../shared/helpers.ts";
 import { number } from "mathjs";
 
-function delay(time) {
-    return new Promise(resolve => setTimeout(resolve, time));
-}
 
 export async function renderTimestamp(
     canvas: HTMLCanvasElement | OffscreenCanvas,

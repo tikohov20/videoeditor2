@@ -1,7 +1,6 @@
 import { Frame, GifReader } from "omggif";
-import { inv, transpose } from 'mathjs';
+import { inv } from 'mathjs';
 import { RenderItem } from "./types.ts";
-import { Canvas } from "canvas";
 
 export async function createImageBitMapFromHtmlImg(img :HTMLImageElement): Promise<ImageBitmap> {
     const canvas = getOffscreenCanvas(img.width, img.height);
@@ -43,7 +42,7 @@ export async function createGifBitMapArrayFromGifReader(gifInfo: GifReader):Prom
 }
 
 export async function urlFromImageData(imageData: ImageData) {
-    const canvas = new OffscreenCanvas(imageData.width, imageData.height);
+    const canvas = getOffscreenCanvas(imageData.width, imageData.height);
     const ctx = canvas.getContext("2d", {
         desynchronized: true,
         willReadFrequently: true
@@ -52,7 +51,13 @@ export async function urlFromImageData(imageData: ImageData) {
 
     ctx.putImageData(imageData, 0, 0);
 
-    return URL.createObjectURL(await canvas.convertToBlob());
+    const blob = "convertToBlob" in canvas
+        ? await canvas.convertToBlob()
+        : await new Promise<Blob>((resolve, reject) => {
+            canvas.toBlob((value) => value ? resolve(value) : reject(new Error("Could not create blob from canvas")));
+        });
+
+    return URL.createObjectURL(blob);
 }
 
 export function getFrameInfoArray(gifInfo: GifReader): Array<Frame> {
@@ -61,13 +66,22 @@ export function getFrameInfoArray(gifInfo: GifReader): Array<Frame> {
    })
 }
 
-const canvas = window.OffscreenCanvas ? new OffscreenCanvas(1, 1) : (new Canvas(1, 1) as any);
-const ctx = canvas.getContext("2d", {
-    desynchronized: true,
-    willReadFrequently: true
-});
+let transformationContext: OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D | null = null;
+
+function getTransformationContext() {
+    if (transformationContext) return transformationContext;
+
+    const canvas = getOffscreenCanvas(1, 1);
+    transformationContext = canvas.getContext("2d", {
+        desynchronized: true,
+        willReadFrequently: true
+    });
+
+    return transformationContext;
+}
 
 export function getTransformationMatrix(point: { x: number, y: number, rotation: {angle: number, x: number, y: number}, scaleX: number, scaleY: number }) {
+    const ctx = getTransformationContext();
     if(!ctx) throw new Error('oops');
     ctx.resetTransform();
     ctx.translate(point.x, point.y);
@@ -105,6 +119,13 @@ export function getArrayBufferFromFile(file: File): Promise<ArrayBuffer> {
     });
 }
 
-export function getOffscreenCanvas(width: number, height: number): OffscreenCanvas {
-    return window.OffscreenCanvas ? new OffscreenCanvas(width, height) : (new Canvas(width, height) as any);
+export function getOffscreenCanvas(width: number, height: number): OffscreenCanvas | HTMLCanvasElement {
+    if (window.OffscreenCanvas) {
+        return new OffscreenCanvas(width, height);
+    }
+
+    const canvasElement = document.createElement("canvas");
+    canvasElement.width = width;
+    canvasElement.height = height;
+    return canvasElement;
 }

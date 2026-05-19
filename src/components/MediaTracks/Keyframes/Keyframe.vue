@@ -6,7 +6,7 @@ interface Props {
   keyFrame: KeyFrame,
   time: number
 }
-const keyframeStyles = (keyFrame, time: number) => {
+const keyframeStyles = (time: number) => {
   return {
     transform: `translate(calc(${time / 160}rem - 50%), -50%)`
   }
@@ -18,7 +18,7 @@ const emit = defineEmits(['click'])
 </script>
 
 <template>
-  <a @click="emit('click', { keyFrame, time })" class="keyframe" :style="keyframeStyles(keyFrame, time)">
+  <a @click="emit('click', { keyFrame, time })" class="keyframe" :style="keyframeStyles(time)">
   </a>
 </template>
 

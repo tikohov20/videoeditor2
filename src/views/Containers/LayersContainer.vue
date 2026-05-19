@@ -12,7 +12,6 @@ const { canvasItems } = storeToRefs(canvasItemsStore);
 <template>
   <div class="layers-container">
     <div class="layer-hat">
-      Info here, later
     </div>
     <Actions :layers="canvasItems" />
   </div>
@@ -20,10 +19,7 @@ const { canvasItems } = storeToRefs(canvasItemsStore);
 
 <style lang="scss" scoped>
 .layers-container {
-  user-select: none;
-  -webkit-user-select: none;
-  border-top: 0.25rem solid #1a1a1a;
-  border-bottom: 0.25rem solid #1a1a1a;
+  @include user-select-none;
   .layer-hat {
     height: 2rem;
     //opacity: .2;

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref, toRefs, watch } from "vue";
+import { onMounted, ref, toRefs, watch } from "vue";
 import { useCanvasUtilsStore } from "@/store/canvas/canvasUtilsStore.ts";
 import { useActionHistoryStore } from "@/store/actionHistoryStore.ts";
 import { useCanvasContextStore } from "@/store/canvas/canvasContextStore.ts";

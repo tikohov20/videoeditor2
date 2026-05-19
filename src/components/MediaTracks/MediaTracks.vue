@@ -3,6 +3,7 @@ import MediaTrack from "./MediaTrack.vue";
 import { CanvasItems, TrackItems } from "../../types.ts";
 import { useTimeStore } from "@/store/timeStore.ts";
 import { storeToRefs } from "pinia";
+import { computed } from "vue";
 
 interface Props {
   tracks: TrackItems,
@@ -14,13 +15,14 @@ const emit            = defineEmits(['moveTrackItem', 'resizeTrackItem']);
 
 const timeStore           = useTimeStore();
 const { timelineScaling } = storeToRefs(timeStore);
+const scaling = computed(() => timelineScaling.value ?? 2);
 
 </script>
 
 <template>
   <div class="media-tracks">
     <MediaTrack
-        :scaling="timelineScaling"
+        :scaling="scaling"
         v-for="canvasItem in canvasItems"
         :key="canvasItem.preview.id"
         :track="canvasItem.preview"

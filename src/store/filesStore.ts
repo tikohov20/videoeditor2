@@ -2,7 +2,6 @@ import { defineStore } from "pinia";
 import { ref } from "vue";
 import { HtmlFileTypes } from "../lib/shared/types.ts";
 import { parse } from "../lib/parsers";
-import { getArrayBufferFromFile } from "../lib/shared/helpers.ts";
 
 export interface ParsedFile {
     name: string,
@@ -42,7 +41,7 @@ export const useFilesStore = defineStore('filesStore', () => {
                 return {
                     name: file.name,
                     fileType: file.type as HtmlFileTypes,
-                    arrayBuffer: ref(await getArrayBufferFromFile(file)).value, //ts bs
+                    file,
                     preview: parsed.preview.src, //TODO optimize, wtf...
                     duration: parsed.duration
                 }

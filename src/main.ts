@@ -6,8 +6,6 @@ import env from "./environment";
 
 const pinia = createPinia();
 
-import state from "../test/states/state-3.json";
-
 // pinia.state.value = state;
 pinia.use((context) => {
     context.options.actions.$_hydrate && context.options.actions.$_hydrate()

@@ -68,10 +68,10 @@ export function getFrame(timeStamp: number, renderItem: RenderItemVideo) {
     // if(!Array.isArray(renderItem.bitMap)) return null;
 
     // How far along are we in a gif
-    // const relativeTimeStamp = timeStamp - renderItem.start;
+    const relativeTimeStamp = timeStamp - renderItem.start;
     // const currentFrame = Math.floor(relativeTimeStamp / renderItem.videoData.delay) % renderItem.videoData.frameCount;
 
     // return renderItem.bitMap[currentFrame];
 
-    return renderItem.bitMap(timeStamp);
+    return renderItem.bitMap(relativeTimeStamp);
 }

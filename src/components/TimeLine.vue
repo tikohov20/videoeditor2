@@ -48,11 +48,7 @@ const indicatorOffset = computed({
   width: 100%;
   background: #242424;
   position: relative;
-  user-select: none;
-  -webkit-user-select: none;
-
-  &::-webkit-scrollbar {
-    display: none;
-  }
+  @include user-select-none;
+  @include hide-scrollbar;
 }
 </style>

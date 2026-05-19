@@ -33,14 +33,11 @@ export const useCanvasContextStore = defineStore('canvas/canvasContextStore', ()
     }
 
     async function renderCanvas() {
-        console.time('start render')
         if (!canvas.value || !context.value) return
 
         if (allowRendering) {
             await renderTimestamp(canvas.value, context.value, timeStore.timeStamp, canvasItemsStore.canvasItems);
         }
-
-        console.timeEnd('start render')
     }
 
     function initRenderWatchers() {

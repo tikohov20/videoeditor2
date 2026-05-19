@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import './lib/keyframes/index.ts';
-import { onMounted, ref, watch, watchEffect } from "vue";
+import { onMounted, ref } from "vue";
 import { storeToRefs } from "pinia";
 
 import { parse } from "./lib/parsers";
@@ -18,6 +18,9 @@ import Canvas from "./views/Canvas/Canvas.vue";
 import Files from "./views/Files/Files.vue";
 import { useLayoutStore } from "@/store/layout/layoutStore.ts";
 import { useSettingsStore } from "@/store/settingsStore.ts";
+import CanvasActions from "@/views/CanvasActions/CanvasActions.vue";
+import { Scale, useTimeStore } from "@/store/timeStore.ts";
+import { ANIMATION_STATE, createAnimation } from "@/lib/animate.ts";
 
 const settingsStore = useSettingsStore();
 const actionHistoryStore = useActionHistoryStore();
@@ -25,6 +28,7 @@ const canvasContextStore = useCanvasContextStore();
 const canvasItemsStore = useCanvasItemsStore();
 const filesStore = useFilesStore();
 const layoutStore = useLayoutStore();
+const timeStore = useTimeStore();
 
 const { canvasItems } = storeToRefs(canvasItemsStore);
 const { magnetise, canvasContainerWidth, canvasContainerHeight } = storeToRefs(settingsStore);
@@ -32,6 +36,10 @@ const { magnetise, canvasContainerWidth, canvasContainerHeight } = storeToRefs(s
 const canvasComponent = ref<InstanceType<typeof Canvas>>();
 const files = ref<IFile[]>([]);
 const cursor = ref('initial');
+
+const animation = createAnimation(60, (increment) => {
+  timeStore.timeStamp += increment;
+})
 
 onMounted(() => {
   canvasContextStore.initRenderWatchers();
@@ -43,6 +51,18 @@ async function handleUpload(file: File) {
 
 function exportCanvasMP4() {
   exportCanvas(canvasContextStore.canvas as HTMLCanvasElement, canvasItems.value, 0, 3000, 30, 3_500_000, layoutStore.canvasData.width, layoutStore.canvasData.height);
+}
+
+function handleZoom(scale: Scale) {
+  timeStore.updateScaling(scale);
+}
+
+function handlePlay() {
+  if (animation.getState() === ANIMATION_STATE.PAUSED) {
+    animation.start();
+  } else {
+    animation.stop();
+  }
 }
 
 let isPreviousMetaOrCtrl = false;
@@ -91,8 +111,13 @@ async function handleAddFileToCanvas(parsedFile: ParsedFile) {
         <LayerPreviewContainer />
       </div>
       <div class="bottom-container">
-        <LayersContainer />
-        <TimeLineContainer />
+
+        <CanvasActions @zoom="handleZoom" @play="handlePlay" />
+
+        <div class="layers">
+          <LayersContainer />
+          <TimeLineContainer />
+        </div>
       </div>
       <div>
         <Upload @upload="handleUpload" v-model="files" :allowed-types="['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'video/mp4', 'video/quicktime']"/>
@@ -109,10 +134,10 @@ async function handleAddFileToCanvas(parsedFile: ParsedFile) {
   align-items: center;
   flex-direction: column;
   .top-container {
+    margin-bottom: 28px;
     width: 100%;
     display: grid;
     grid-template-columns: auto 1024px 300px;
-    margin-bottom: 1rem;
 
     .player-hat {
       height: 3rem;
@@ -127,11 +152,14 @@ async function handleAddFileToCanvas(parsedFile: ParsedFile) {
 }
 .timeline-container {
   max-width: 100%;
-  border: .25rem solid #1a1a1a;
 }
 .bottom-container {
-  display: grid;
-  grid-template-columns: 25rem auto;
+  width: 100%;
+  .layers {
+    display: grid;
+    width: 100%;
+    grid-template-columns: 25rem auto;
+  }
 }
 .left-container {
   width: 400px;

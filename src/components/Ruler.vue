@@ -28,11 +28,10 @@ function handleClick(e: MouseEvent) {
 .ruler {
   height: 2rem;
   display: inline-flex;
-  :deep {
-    .markers {
-      pointer-events: none;
-    }
+  :deep(.markers) {
+    pointer-events: none;
   }
+
   //pointer-events: none;
 }
 </style>

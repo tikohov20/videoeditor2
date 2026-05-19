@@ -4,7 +4,8 @@ import { useCanvasItemsStore } from "./canvasItemsStore.ts";
 import { CanvasItem } from "../types.ts";
 
 enum ActionHistoryType {
-    CANVAS_ITEM = "canvasItem",
+    CANVAS_ITEM_MODIFY = "canvasItemModify",
+    CANVAS_ITEM_ADD = "canvasItemAdd"
 }
 interface ActionHistoryId {
     type: ActionHistoryType
@@ -19,8 +20,7 @@ export const useActionHistoryStore = defineStore('actionHistory', () => {
     const historyIdValuesMapping = ref<{ [key: number]: CanvasItem[] }>({});
 
     function saveCanvasItemAction(currentState: CanvasItem) {
-        return; //TODO :3
-        historyIdArray.value.push({ id: currentState.id, type: ActionHistoryType.CANVAS_ITEM });
+        historyIdArray.value.push({ id: currentState.id, type: ActionHistoryType.CANVAS_ITEM_MODIFY });
 
         if(!Array.isArray(historyIdValuesMapping.value[currentState.id])) {
             historyIdValuesMapping.value[currentState.id] = [];
@@ -41,7 +41,7 @@ export const useActionHistoryStore = defineStore('actionHistory', () => {
         if(!canvasItem) return;
 
         if (historyIdValuesMapping.value[lastAction.id].length  === 0) {
-            canvasItems.value = canvasItems.value.filter(item => item.id !== canvasItem.id);
+            // canvasItems.value = canvasItems.value.filter(item => item.id !== canvasItem.id);
             return;
         }
 
