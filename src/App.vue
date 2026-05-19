@@ -83,7 +83,7 @@ async function handleAddFileToCanvas(parsedFile: ParsedFile) {
 
   const canvasItem = await parse(parsedFile.file, { width: canvasWidth, height: canvasHeight });
   canvasItemsStore.addCanvasItem(canvasItem);
-  actionHistoryStore.saveCanvasItemAction(canvasItem);
+  actionHistoryStore.saveCanvasItemAdd(canvasItem);
 }
 
 </script>

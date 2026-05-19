@@ -3,6 +3,9 @@ import { createPinia, setActivePinia } from "pinia";
 import canvasItemsState from "../../states/state-2.json";
 import { useCanvasItemsStore } from "../../../src/store/canvasItemsStore";
 import { useCanvasUtilsStore } from "../../../src/store/canvas/canvasUtilsStore";
+import { createCanvasItem } from "../../helpers/canvasItem";
+import { CanvasItemAction } from "../../../src/types";
+import { useSettingsStore } from "../../../src/store/settingsStore";
 
 vi.mock("@/store/canvas/canvasContextStore.ts", () => {
     return {
@@ -59,5 +62,59 @@ describe("canvas utils timeline actions", () => {
         expect(canvasItem.start).toBe(1_000);
         expect(canvasItem.duration).toBe(2_500);
         expect(canvasItem.preview.start).toBe(1_000);
+    });
+});
+
+describe("canvas utils canvas selection", () => {
+    beforeEach(() => {
+        setActivePinia(createPinia());
+    });
+
+    it("selects the topmost visible item under the cursor", () => {
+        const canvasItemsStore = useCanvasItemsStore();
+        const canvasUtilsStore = useCanvasUtilsStore();
+        const bottom = createCanvasItem({ id: 1, x: 0, y: 0, width: 100, height: 100 });
+        const top = createCanvasItem({ id: 2, x: 0, y: 0, width: 100, height: 100 });
+
+        canvasItemsStore.addCanvasItem(bottom);
+        canvasItemsStore.addCanvasItem(top);
+
+        const result = canvasUtilsStore.clickOnCanvas(50, 50);
+
+        expect(result.clickedItem.value?.id).toBe(top.id);
+        expect(top.isActive).toBe(true);
+    });
+
+    it("skips hidden or invisible items during hit testing", () => {
+        const canvasItemsStore = useCanvasItemsStore();
+        const canvasUtilsStore = useCanvasUtilsStore();
+        const visible = createCanvasItem({ id: 1, x: 0, y: 0, width: 100, height: 100 });
+        const hidden = createCanvasItem({ id: 2, x: 0, y: 0, width: 100, height: 100, isHidden: true });
+
+        canvasItemsStore.addCanvasItem(visible);
+        canvasItemsStore.addCanvasItem(hidden);
+
+        const result = canvasUtilsStore.clickOnCanvas(50, 50);
+
+        expect(result.clickedItem.value?.id).toBe(visible.id);
+    });
+
+    it("resets drag session state after mouse up", () => {
+        const canvasItemsStore = useCanvasItemsStore();
+        const canvasUtilsStore = useCanvasUtilsStore();
+        const settingsStore = useSettingsStore();
+        const item = createCanvasItem({ id: 1, x: 10, y: 10 });
+        canvasItemsStore.addCanvasItem(item);
+        settingsStore.magnetise = false;
+        settingsStore.setCanvasSize(1024, 576);
+        settingsStore.setCanvasContainerSize(1024, 576);
+
+        canvasUtilsStore.initCanvasItemMouseMoveAction(item, item.x, item.y, 10, 10, CanvasItemAction.DRAG);
+        canvasUtilsStore.canvasItemMouseMoveAction({ offsetX: 30, offsetY: 40 } as MouseEvent);
+        canvasUtilsStore.resetCanvasItemMouseMoveAction();
+        canvasUtilsStore.canvasItemMouseMoveAction({ offsetX: 90, offsetY: 90 } as MouseEvent);
+
+        expect(item.x).toBe(30);
+        expect(item.y).toBe(40);
     });
 });

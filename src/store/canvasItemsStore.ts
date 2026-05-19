@@ -5,6 +5,35 @@ import { parse } from "../lib/parsers";
 import { isNumber } from "mathjs";
 import { RenderItemTypes } from "@/lib/shared/types.ts";
 
+interface CanvasItemPropertyUpdate {
+    coordinates?: { x: number, y: number },
+    dimensions?: { width: number, height: number },
+    rotation?: number,
+    opacity?: number
+}
+
+function updateCanvasItemMatrix(canvasItem: CanvasItem) {
+    let scaleX = canvasItem.width / canvasItem.initialWidth;
+    let scaleY = canvasItem.height / canvasItem.initialHeight;
+    if (canvasItem.itemType === RenderItemTypes.TEXT) {
+        scaleX = 1;
+        scaleY = 1;
+    }
+    canvasItem.matrix = getTransformationMatrix({
+        x: canvasItem.x,
+        y: canvasItem.y,
+        rotation: {
+            angle: canvasItem.rotation,
+            x: canvasItem.width / 2,
+            y: canvasItem.height / 2
+        },
+        scaleX,
+        scaleY
+    });
+    canvasItem.scaleX = scaleX;
+    canvasItem.scaleY = scaleY;
+}
+
 export const useCanvasItemsStore = defineStore('canvasItems', {
     state() {
         return {
@@ -74,7 +103,11 @@ export const useCanvasItemsStore = defineStore('canvasItems', {
         },
         hideCanvasItem(id: number) {
             let localCanvasItem = this.canvasItems.find(item => item.id === id);
-            localCanvasItem && (localCanvasItem.isHidden = !localCanvasItem.isHidden);
+            if (!localCanvasItem) return;
+
+            const nextHiddenValue = !localCanvasItem.isHidden;
+            localCanvasItem.isHidden = nextHiddenValue;
+            localCanvasItem.isVisible = !nextHiddenValue;
         },
         changeCanvasItemActive(id: number) {
             const canvasItem = this.canvasItem(id);
@@ -95,12 +128,7 @@ export const useCanvasItemsStore = defineStore('canvasItems', {
         },
         updateCanvasItemProperties(
             id: number,
-            properties: {
-                coordinates?: { x: number, y: number },
-                dimensions: { width: number, height: number },
-                rotation?: number,
-                opacity?: number
-            }) {
+            properties: CanvasItemPropertyUpdate) {
             let canvasItem = null;
 
             if (properties.coordinates) {
@@ -123,28 +151,8 @@ export const useCanvasItemsStore = defineStore('canvasItems', {
             if (isNumber(properties.opacity)) {
                 canvasItem.opacity = properties.opacity;
             }
-            let scaleX = canvasItem.width / canvasItem.initialWidth;
-            let scaleY = canvasItem.height / canvasItem.initialHeight;
 
-            if (canvasItem.itemType === RenderItemTypes.TEXT) {
-                scaleX = 1;
-                scaleY = 1;
-            }
-
-            canvasItem.matrix = getTransformationMatrix({
-                x: canvasItem.x,
-                y: canvasItem.y,
-                rotation: {
-                    angle: canvasItem.rotation,
-                    x: canvasItem.width / 2,
-                    y: canvasItem.height / 2
-                },
-                scaleX,
-                scaleY
-            });
-
-            canvasItem.scaleX = scaleX;
-            canvasItem.scaleY = scaleY;
+            updateCanvasItemMatrix(canvasItem);
             return canvasItem;
         },
         moveCanvasItem(id: number, x: number, y: number) {
@@ -152,7 +160,7 @@ export const useCanvasItemsStore = defineStore('canvasItems', {
 
             if (!canvasItem) return null;
 
-            if(canvasItem.matrix instanceof DOMMatrix) {
+            if(typeof DOMMatrix !== "undefined" && canvasItem.matrix instanceof DOMMatrix) {
                 canvasItem.matrix = getTransformationMatrix({
                     x,
                     y,

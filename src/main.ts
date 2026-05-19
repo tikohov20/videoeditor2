@@ -3,7 +3,7 @@ import { createPinia } from 'pinia'
 import './style.scss'
 import App from './App.vue'
 import env from "./environment";
-
+// import state from "../test/states/state-3.json"
 const pinia = createPinia();
 
 // pinia.state.value = state;

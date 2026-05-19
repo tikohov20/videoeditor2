@@ -22,7 +22,7 @@ const DEFAULT_TRANSFORM = {
 export function createProject(input: CreateProjectInput = {}): EditorProject {
     return {
         id: input.id ?? createId("project"),
-        name: input.name ?? "Untitled video",
+        name: input.name ?? "Untitled project",
         canvas: {
             ...DEFAULT_CANVAS,
             ...input.canvas,
