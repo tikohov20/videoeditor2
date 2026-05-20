@@ -9,7 +9,7 @@ import {
 
 import { createImageBitMapFromHtmlImg, getIndexMatrix } from "../shared/helpers.ts";
 
-async function getCanvasData(img: HTMLImageElement, canvasSize: CanvasSize, name: string): Promise<RenderItemImage> {
+async function getRenderItem(img: HTMLImageElement, canvasSize: CanvasSize, name: string): Promise<RenderItemImage> {
     const id = Math.random();
     const matrix = getIndexMatrix();
 
@@ -31,7 +31,7 @@ async function getCanvasData(img: HTMLImageElement, canvasSize: CanvasSize, name
         initialHeight: img.height,
         width: Math.round(img.width * matrix.a),
         height: Math.round(img.height * matrix.d),
-        x: InitialX, // TODO this is bad idea ( I remembered ) WHY IS THIS A BAD IDEA, TELL ME NAXUY
+        x: InitialX,
         y: InitialY,
         bitMap: await createImageBitMapFromHtmlImg(img),
         preview: getPreviewData(img, id),
@@ -59,8 +59,8 @@ export function parse(file: File, canvasSize: CanvasSize): Promise<RenderItemIma
         img.src = URL.createObjectURL(file);
 
         img.onload = async function() {
-            const canvasItem = await getCanvasData(img, canvasSize, file.name);
-            resolve(canvasItem);
+            const renderItem = await getRenderItem(img, canvasSize, file.name);
+            resolve(renderItem);
         }
     });
 }

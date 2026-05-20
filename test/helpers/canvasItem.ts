@@ -1,26 +1,13 @@
 import { RenderItemTypes } from "../../src/lib/shared/types";
 import type { CanvasItem } from "../../src/types";
+import { TestDOMMatrix } from "./canvasContext";
 
 interface CanvasItemOverrides extends Omit<Partial<CanvasItem>, "preview"> {
     preview?: Partial<CanvasItem["preview"]>;
 }
 
 function createTestMatrix(overrides: Partial<DOMMatrix> = {}): DOMMatrix {
-    const values = {
-        a: 1,
-        b: 0,
-        c: 0,
-        d: 1,
-        e: 0,
-        f: 0,
-        ...overrides,
-    };
-    Object.defineProperty(values, "scale", {
-        value: () => values,
-        enumerable: false,
-    });
-
-    return values as DOMMatrix;
+    return new TestDOMMatrix(overrides) as unknown as DOMMatrix;
 }
 
 export function createCanvasItem(overrides: CanvasItemOverrides = {}): CanvasItem {

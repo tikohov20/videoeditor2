@@ -102,12 +102,12 @@ export const useCanvasItemsStore = defineStore('canvasItems', {
             this.canvasItems = this.canvasItems.filter(item => item.id !== id);
         },
         hideCanvasItem(id: number) {
-            let localCanvasItem = this.canvasItems.find(item => item.id === id);
-            if (!localCanvasItem) return;
+            let item = this.canvasItems.find(item => item.id === id);
+            if (!item) return;
 
-            const nextHiddenValue = !localCanvasItem.isHidden;
-            localCanvasItem.isHidden = nextHiddenValue;
-            localCanvasItem.isVisible = !nextHiddenValue;
+            const nextHiddenValue = !item.isHidden;
+            item.isHidden = nextHiddenValue;
+            item.isVisible = !nextHiddenValue;
         },
         changeCanvasItemActive(id: number) {
             const canvasItem = this.canvasItem(id);
@@ -117,13 +117,13 @@ export const useCanvasItemsStore = defineStore('canvasItems', {
 
             return canvasItem;
         },
-        updateCanvasItemName(id: CanvasItemId, name?: string) {
+        updateCanvasItemName(id: CanvasItemId, name: string) {
             const canvasItem = this.canvasItem(id);
-            if (!canvasItem) return;
-
-            if (name) {
-                canvasItem.name = name;
-            }
+            if (!canvasItem)
+                throw new Error('Item doesnt exist')
+            if (!name)
+                throw new Error('name is required')
+            canvasItem.name = name;
             return canvasItem;
         },
         updateCanvasItemProperties(
@@ -157,13 +157,14 @@ export const useCanvasItemsStore = defineStore('canvasItems', {
         },
         moveCanvasItem(id: number, x: number, y: number) {
             const canvasItem = this.canvasItem(id);
-
-            if (!canvasItem) return null;
-
-            if(typeof DOMMatrix !== "undefined" && canvasItem.matrix instanceof DOMMatrix) {
+            if (!canvasItem)
+                throw new Error('Item doesnt exist')
+            canvasItem.x = x;
+            canvasItem.y = y;
+            if (canvasItem.matrix instanceof DOMMatrix) {
                 canvasItem.matrix = getTransformationMatrix({
-                    x,
-                    y,
+                    x: canvasItem.x,
+                    y: canvasItem.y,
                     scaleX: canvasItem.scaleX,
                     scaleY: canvasItem.scaleY,
                     rotation: {
@@ -173,11 +174,7 @@ export const useCanvasItemsStore = defineStore('canvasItems', {
                     }
                 })
             }
-
-            canvasItem.x = x;
-            canvasItem.y = y;
-
-            return canvasItem as CanvasItem;
+            return canvasItem;
         },
         addOrRemoveKeyFrameToCanvasItem(id: number, timeStamp: number) {
             const canvasItem = this.canvasItem(id);

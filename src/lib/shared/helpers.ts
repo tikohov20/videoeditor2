@@ -66,30 +66,37 @@ export function getFrameInfoArray(gifInfo: GifReader): Array<Frame> {
    })
 }
 
-let transformationContext: OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D | null = null;
-
-function getTransformationContext() {
-    if (transformationContext) return transformationContext;
-
-    const canvas = getOffscreenCanvas(1, 1);
-    transformationContext = canvas.getContext("2d", {
-        desynchronized: true,
-        willReadFrequently: true
-    });
-
-    return transformationContext;
+function buildTransformationContext() {
+    let transformationContext: OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D | null = null;
+    return function() {
+        if (transformationContext)
+            return transformationContext;
+        const canvas = getOffscreenCanvas(1, 1);
+        let context = canvas.getContext("2d", {
+            desynchronized: true,
+            willReadFrequently: true
+        });
+        if (context instanceof OffscreenCanvasRenderingContext2D || context instanceof CanvasRenderingContext2D)
+        {
+            transformationContext = context;
+            return transformationContext;
+        }
+        console.warn('Couldnt get correct context', context);
+        return null;
+    }
 }
+const getTransformationContext = buildTransformationContext();
 
 export function getTransformationMatrix(point: { x: number, y: number, rotation: {angle: number, x: number, y: number}, scaleX: number, scaleY: number }) {
     const ctx = getTransformationContext();
-    if(!ctx) throw new Error('oops');
+    if(!ctx)
+        throw new Error('Couldnt get Transformation Context');
     ctx.resetTransform();
     ctx.translate(point.x, point.y);
     ctx.translate(point.rotation.x, point.rotation.y);
     ctx.rotate(point.rotation.angle * Math.PI / 180);
-    ctx.translate( -point.rotation.x, -point.rotation.y);
+    ctx.translate(-point.rotation.x, -point.rotation.y);
     ctx.scale(point.scaleX, point.scaleY);
-
     return ctx.getTransform();
 }
 
@@ -123,7 +130,6 @@ export function getOffscreenCanvas(width: number, height: number): OffscreenCanv
     if (window.OffscreenCanvas) {
         return new OffscreenCanvas(width, height);
     }
-
     const canvasElement = document.createElement("canvas");
     canvasElement.width = width;
     canvasElement.height = height;

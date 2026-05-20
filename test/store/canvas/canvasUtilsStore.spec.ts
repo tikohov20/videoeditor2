@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
 import canvasItemsState from "../../states/state-2.json";
 import { useCanvasItemsStore } from "../../../src/store/canvasItemsStore";
@@ -6,6 +6,7 @@ import { useCanvasUtilsStore } from "../../../src/store/canvas/canvasUtilsStore"
 import { createCanvasItem } from "../../helpers/canvasItem";
 import { CanvasItemAction } from "../../../src/types";
 import { useSettingsStore } from "../../../src/store/settingsStore";
+import { installCanvasContextStub } from "../../helpers/canvasContext";
 
 vi.mock("@/store/canvas/canvasContextStore.ts", () => {
     return {
@@ -15,11 +16,18 @@ vi.mock("@/store/canvas/canvasContextStore.ts", () => {
     };
 });
 
+afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    vi.clearAllMocks();
+});
+
 describe("canvas utils timeline actions", () => {
     beforeEach(() => {
         const pinia = createPinia();
         pinia.state.value = structuredClone(canvasItemsState);
         setActivePinia(pinia);
+        installCanvasContextStub();
     });
 
     it("moves timeline items using milliseconds", () => {
@@ -68,6 +76,7 @@ describe("canvas utils timeline actions", () => {
 describe("canvas utils canvas selection", () => {
     beforeEach(() => {
         setActivePinia(createPinia());
+        installCanvasContextStub();
     });
 
     it("selects the topmost visible item under the cursor", () => {

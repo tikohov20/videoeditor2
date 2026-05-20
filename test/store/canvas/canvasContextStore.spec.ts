@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
 import { nextTick } from "vue";
 import { useCanvasContextStore } from "../../../src/store/canvas/canvasContextStore";
@@ -18,6 +18,12 @@ describe("canvas context store", () => {
         setActivePinia(createPinia());
         renderTimestampMock.mockReset();
         installCanvasContextStub();
+    });
+
+    afterEach(() => {
+        vi.unstubAllGlobals();
+        vi.restoreAllMocks();
+        vi.clearAllMocks();
     });
 
     it("stores canvas and context refs during setup", () => {

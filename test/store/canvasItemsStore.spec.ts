@@ -1,60 +1,58 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
 import { useCanvasItemsStore } from "../../src/store/canvasItemsStore";
 import { RenderItemTypes } from "../../src/lib/shared/types";
 import { createCanvasItem } from "../helpers/canvasItem";
-import { installCanvasContextStub } from "../helpers/canvasContext";
+import { installCanvasContextStub, TestDOMMatrix } from "../helpers/canvasContext";
+import { CanvasItem } from "@/types";
 
 describe("canvas items store", () => {
     beforeEach(() => {
         setActivePinia(createPinia());
         installCanvasContextStub();
     });
-
+    afterEach(() => {
+        vi.unstubAllGlobals();
+        vi.restoreAllMocks();
+        vi.clearAllMocks();
+    });
     it("adds and removes canvas items in order", () => {
         const store = useCanvasItemsStore();
         const first = createCanvasItem({ id: 1, name: "First" });
         const second = createCanvasItem({ id: 2, name: "Second" });
-
         store.addCanvasItem(first);
         store.addCanvasItem(second);
         store.removeCanvasItem(first.id);
-
         expect(store.canvasItems).toEqual([second]);
     });
-
+    // ?????
     it("toggles visibility through one visible/hidden pair", () => {
         const store = useCanvasItemsStore();
         store.addCanvasItem(createCanvasItem({ id: 1, isVisible: true, isHidden: false }));
-
         store.hideCanvasItem(1);
-
         expect(store.canvasItem(1)?.isHidden).toBe(true);
         expect(store.canvasItem(1)?.isVisible).toBe(false);
-
         store.hideCanvasItem(1);
-
         expect(store.canvasItem(1)?.isHidden).toBe(false);
         expect(store.canvasItem(1)?.isVisible).toBe(true);
     });
-
-    it("renames existing items and ignores missing ids or empty names", () => {
+    it("updateCanvasItemName works", () => {
         const store = useCanvasItemsStore();
         store.addCanvasItem(createCanvasItem({ id: 1, name: "Original" }));
-
-        expect(store.updateCanvasItemName(999, "Missing")).toBeUndefined();
-        store.updateCanvasItemName(1, "");
-        expect(store.canvasItem(1)?.name).toBe("Original");
-
+        const item = store.canvasItem(1) as CanvasItem;
+        expect(item).toBeTruthy();
+        expect(() => store.updateCanvasItemName(999, "Missing")).toThrowError('Item doesnt exist');
+        expect(() => store.updateCanvasItemName(1, "")).toThrowError('name is required')
+        expect(item.name).toBe("Original");
         store.updateCanvasItemName(1, "Updated");
         expect(store.canvasItem(1)?.name).toBe("Updated");
     });
 
-    it("updates transform properties and keeps text scale normalized", () => {
+    it("updateCanvasItemProperties works", () => {
         const store = useCanvasItemsStore();
         store.addCanvasItem(createCanvasItem({
             id: 1,
-            itemType: RenderItemTypes.TEXT,
+            itemType: RenderItemTypes.IMAGE,
             initialWidth: 100,
             initialHeight: 50,
         }));
@@ -66,14 +64,43 @@ describe("canvas items store", () => {
             opacity: 0.5,
         });
 
+        expect(updated).toBeTruthy();
+
         expect(updated?.x).toBe(24);
         expect(updated?.y).toBe(32);
         expect(updated?.width).toBe(200);
         expect(updated?.height).toBe(100);
         expect(updated?.rotation).toBe(45);
         expect(updated?.opacity).toBe(0.5);
-        expect(updated?.scaleX).toBe(1);
-        expect(updated?.scaleY).toBe(1);
+        expect(updated?.scaleX).toBe(2);
+        expect(updated?.scaleY).toBe(2);
+    });
+
+    it("recomputes the transform matrix when moving an item with a DOMMatrix", () => {
+        const store = useCanvasItemsStore();
+        const item = createCanvasItem({ id: 1, x: 0, y: 0 });
+        store.addCanvasItem(item);
+        TestDOMMatrix.mockClear();
+        const updated = store.moveCanvasItem(1, 40, 50);
+        expect(updated.matrix).toBeInstanceOf(DOMMatrix);
+        expect(updated.matrix.e).toBe(40);
+        expect(updated.matrix.f).toBe(50);
+        expect(TestDOMMatrix).toHaveBeenCalled();
+    });
+
+    it("moves an item without recomputing non-DOMMatrix matrix values", () => {
+        const store = useCanvasItemsStore();
+        const matrix = { e: 1, f: 2 } as DOMMatrix;
+        const item = createCanvasItem({ id: 1, matrix });
+        store.addCanvasItem(item);
+
+        const updated = store.moveCanvasItem(1, 40, 50);
+
+        expect(updated.matrix).not.toBeInstanceOf(DOMMatrix);
+        expect(updated.matrix.e).toBe(1);
+        expect(updated.matrix.f).toBe(2);
+        expect(updated.x).toBe(40);
+        expect(updated.y).toBe(50);
     });
 
     it("adds and removes keyframes while creating a baseline keyframe", () => {
