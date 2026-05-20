@@ -16,7 +16,7 @@ export function timeToPixels(timeMs: number, zoom: TimelineZoom): number {
 }
 
 export function pixelsToTime(pixels: number, zoom: TimelineZoom): number {
-    return (pixels / zoom.pixelsPerSecond) * 1_000;
+    return (pixels / zoom.pixelsPerSecond) * SECOND;
 }
 
 export function moveClip(timing: ClipTiming, startMs: number, minStartMs = 0): ClipTiming {

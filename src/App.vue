@@ -50,7 +50,7 @@ async function handleUpload(file: File) {
 }
 
 function exportCanvasMP4() {
-  exportCanvas(canvasContextStore.canvas as HTMLCanvasElement, canvasItems.value, 0, 3000, 30, 3_500_000, layoutStore.canvasData.width, layoutStore.canvasData.height);
+  exportCanvas(canvasContextStore.canvas as HTMLCanvasElement, canvasItems.value, 0, 4000, 60, 3_500_000, layoutStore.canvasData.width, layoutStore.canvasData.height);
 }
 
 function handleZoom(scale: Scale) {

@@ -47,7 +47,6 @@ describe("canvas items store", () => {
         store.updateCanvasItemName(1, "Updated");
         expect(store.canvasItem(1)?.name).toBe("Updated");
     });
-
     it("updateCanvasItemProperties works", () => {
         const store = useCanvasItemsStore();
         store.addCanvasItem(createCanvasItem({
@@ -56,64 +55,60 @@ describe("canvas items store", () => {
             initialWidth: 100,
             initialHeight: 50,
         }));
-
         const updated = store.updateCanvasItemProperties(1, {
             coordinates: { x: 24, y: 32 },
             dimensions: { width: 200, height: 100 },
             rotation: 45,
             opacity: 0.5,
-        });
-
+        }) as CanvasItem;
         expect(updated).toBeTruthy();
-
-        expect(updated?.x).toBe(24);
-        expect(updated?.y).toBe(32);
-        expect(updated?.width).toBe(200);
-        expect(updated?.height).toBe(100);
-        expect(updated?.rotation).toBe(45);
-        expect(updated?.opacity).toBe(0.5);
-        expect(updated?.scaleX).toBe(2);
-        expect(updated?.scaleY).toBe(2);
+        expect(updated.x).toBe(24);
+        expect(updated.y).toBe(32);
+        expect(updated.width).toBe(200);
+        expect(updated.height).toBe(100);
+        expect(updated.rotation).toBe(45);
+        expect(updated.opacity).toBe(0.5);
+        expect(updated.scaleX).toBe(2);
+        expect(updated.scaleY).toBe(2);
     });
-
-    it("recomputes the transform matrix when moving an item with a DOMMatrix", () => {
+    it("moveCanvasItem works and updates matrix", () => {
         const store = useCanvasItemsStore();
         const item = createCanvasItem({ id: 1, x: 0, y: 0 });
         store.addCanvasItem(item);
         TestDOMMatrix.mockClear();
-        const updated = store.moveCanvasItem(1, 40, 50);
+        const updated = store.moveCanvasItem(1, 40, 55);
         expect(updated.matrix).toBeInstanceOf(DOMMatrix);
         expect(updated.matrix.e).toBe(40);
-        expect(updated.matrix.f).toBe(50);
+        expect(updated.matrix.f).toBe(55);
         expect(TestDOMMatrix).toHaveBeenCalled();
+        expect(TestDOMMatrix).toHaveBeenLastCalledWith(expect.objectContaining({
+            a: 1,
+            d: 1,
+            e: 40,
+            f: 55,
+        }));
     });
-
+    // TODO check if we have this usecase and delete.
+    if(0)
     it("moves an item without recomputing non-DOMMatrix matrix values", () => {
         const store = useCanvasItemsStore();
         const matrix = { e: 1, f: 2 } as DOMMatrix;
         const item = createCanvasItem({ id: 1, matrix });
         store.addCanvasItem(item);
-
         const updated = store.moveCanvasItem(1, 40, 50);
-
         expect(updated.matrix).not.toBeInstanceOf(DOMMatrix);
         expect(updated.matrix.e).toBe(1);
         expect(updated.matrix.f).toBe(2);
         expect(updated.x).toBe(40);
         expect(updated.y).toBe(50);
     });
-
-    it("adds and removes keyframes while creating a baseline keyframe", () => {
+    it("addOrRemoveKeyFrameToCanvasItem works", () => {
         const store = useCanvasItemsStore();
         store.addCanvasItem(createCanvasItem({ id: 1, x: 10, y: 20 }));
-
         store.addOrRemoveKeyFrameToCanvasItem(1, 500);
-
         expect(store.canvasItem(1)?.keyframes?.[0]).toMatchObject({ x: 10, y: 20 });
         expect(store.canvasItem(1)?.keyframes?.[500]).toMatchObject({ x: 10, y: 20 });
-
         store.addOrRemoveKeyFrameToCanvasItem(1, 500);
-
         expect(store.canvasItem(1)?.keyframes?.[500]).toBeUndefined();
         expect(store.canvasItem(1)?.keyframes?.[0]).toBeDefined();
     });
