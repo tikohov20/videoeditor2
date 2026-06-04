@@ -1,33 +1,34 @@
 <script setup lang="ts">
-import { CanvasItems } from "../../../types.ts";
+import { CanvasItems } from "@/types.ts";
 import { ref, toRefs, watch } from "vue";
 import { ResizeObserverEntry, useResizeObserver } from "@vueuse/core";
 import { useLayoutStore } from "@/store/layout/layoutStore.ts";
 import { number } from "mathjs";
-import Action from "@/views/Layers/Actions/Action.vue";
+import Action from "@/views/Tracks/Actions/Action.vue";
 
 const layoutStore = useLayoutStore();
 
 interface Props {
-  layers: CanvasItems,
+  tracks: CanvasItems,
 }
 
 const props = defineProps<Props>();
-const { layers } = toRefs(props);
+const { tracks } = toRefs(props);
 
-const layersElement = ref<any[] | null>(null);
+const tracksElement = ref<any[] | null>(null);
 
 let observers: Array<any> = [];
 
-watch(layers, () => {
+watch(tracks, () => {
   observers.forEach(observer => {
     observer.stop();
   });
-  layersElement.value?.forEach((element) => {
-    observers[element.attributes['data-layer-id'].value] = useResizeObserver(element, (entries: ReadonlyArray<ResizeObserverEntry>) => {
+  // why is this?
+  tracksElement.value?.forEach((element) => {
+    observers[element.attributes['data-track-id'].value] = useResizeObserver(element, (entries: ReadonlyArray<ResizeObserverEntry>) => {
       const entry = entries[0];
       // @ts-ignore
-      layoutStore.setLayerTrackHeight(number(entry.target.attributes['data-layer-id'].value), entry.contentRect.height)
+      layoutStore.setLayerTrackHeight(number(entry.target.attributes['data-track-id'].value), entry.contentRect.height)
     });
   });
 }, {
@@ -36,16 +37,16 @@ watch(layers, () => {
 </script>
 
 <template>
-  <div class="layers" >
-    <div ref="layersElement" v-for="layer in layers" :key="layer.id" :data-layer-id="layer.id">
-      <Action :layer="layer" :id="layer.id" />
+  <div class="tracks">
+    <div ref="tracksElement" v-for="track in tracks" :key="track.id" :data-track-id="track.id">
+      <Action :track="track" :id="track.id" />
     </div>
   </div>
 </template>
 
 <style lang="scss" scoped>
-.layers {
-  :deep(.layer) {
+.tracks {
+  :deep(.track) {
     &:not(:last-child) {
       border-bottom: 1px solid #1a1a1a;
     }

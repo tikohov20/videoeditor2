@@ -1,8 +1,9 @@
 import type { ClipTiming, TimelineZoom, TrimClipOptions, TrimEdge } from "./types";
 
 export const DEFAULT_PIXELS_PER_SECOND = 200;
-export const MIN_CLIP_DURATION_MS = 1;
-export const SECOND = 1_000;
+export const MS = 1;
+export const SECOND = 1_000 * MS;
+export const MIN_CLIP_DURATION_MS = MS;
 
 export function createTimelineZoom(pixelsPerSecond = DEFAULT_PIXELS_PER_SECOND): TimelineZoom {
     if (pixelsPerSecond <= 0) {

@@ -65,7 +65,6 @@ export function selectLayer(project: EditorProject, layerId: string | null): Edi
             selectedLayerId: null,
         };
     }
-
     const exists = project.layers.some((layer) => layer.id === layerId);
     return {
         ...project,

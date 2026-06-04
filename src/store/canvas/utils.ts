@@ -1,4 +1,4 @@
-import { CanvasItem } from "../../../types.ts";
+import { CanvasItem } from "../../types.ts";
 import env from "@/environment.ts"
 //TODO config
 const CANVAS_LENGTH = env.canvasDefaultWidth;
@@ -23,14 +23,7 @@ const CANVAS_VERTICAL_CENTER = CANVAS_HEIGHT / 2;
 function initGetItemStickyMapping() {
     const cache: {[key: number]: { [key: string]: number[] }} = {};
 
-    return function (canvasItem: CanvasItem) {
-
-        //TODO doesn't work when item gets resized and so on....
-
-        // if (cache[canvasItem.id]) {
-        //     return cache[canvasItem.id];
-        // }
-
+    return (canvasItem: CanvasItem)=>{
         cache[canvasItem.id] = {
             [POSITION_ENUM.LEFT]: [CANVAS_LEFT, /*CANVAS_HORIZONTAL_CENTER*/],
             [POSITION_ENUM.HORIZONTAL_CENTER]: [CANVAS_LEFT - canvasItem.width / 2, CANVAS_HORIZONTAL_CENTER - canvasItem.width / 2, CANVAS_RIGHT - canvasItem.width / 2],
@@ -39,19 +32,16 @@ function initGetItemStickyMapping() {
             [POSITION_ENUM.TOP]: [CANVAS_TOP - canvasItem.height, /*CANVAS_VERTICAL_CENTER - canvasItem.height*/],
             [POSITION_ENUM.VERTICAL_CENTER]: [CANVAS_TOP - canvasItem.height / 2, CANVAS_VERTICAL_CENTER - canvasItem.height / 2, CANVAS_BOTTOM - canvasItem.height / 2 ],
         } as {[key: string]: number[]}
-
         return cache[canvasItem.id];
     }
 }
 
 function initGetItemStickyCanvasItemsMapping() {
     const cache: {[key: number]: { [key: string]: number[] }} = {};
-
-    return function (canvasItem: CanvasItem, canvasItems: CanvasItem[]) {
+    return (canvasItem: CanvasItem, canvasItems: CanvasItem[])=>{
         const filtered = canvasItems.filter((item: CanvasItem) => {
             return item.id !== canvasItem.id && item.isVisible
         });
-
         /**
          * Returns something like this...
          * {

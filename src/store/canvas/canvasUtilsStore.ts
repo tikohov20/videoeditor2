@@ -3,7 +3,7 @@ import { useCanvasItemsStore } from "../canvasItemsStore.ts";
 import { Ref, ref } from "vue";
 import { CanvasItem, CanvasItemAction } from "@/types.ts";
 import { inverseMatrix } from "@/lib/shared/helpers.ts";
-import { stickCanvasItemToImportantPositions } from "./utils";
+import { stickCanvasItemToImportantPositions } from "./utils.ts";
 import { useSettingsStore } from "@/store/settingsStore.ts";
 import { useTimeStore } from "@/store/timeStore.ts";
 import { handleKeyframes } from "@/lib/keyframes";

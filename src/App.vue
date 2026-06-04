@@ -5,13 +5,14 @@ import { storeToRefs } from "pinia";
 
 import { parse } from "./lib/parsers";
 import { useCanvasItemsStore } from "./store/canvasItemsStore.ts";
+import { use_track_store } from "@/store/track_store.ts";
 import { exportCanvas } from "./lib/export";
 import { useActionHistoryStore } from "./store/actionHistoryStore.ts";
 import { useCanvasContextStore } from "./store/canvas/canvasContextStore.ts";
 import { ParsedFile, useFilesStore } from "./store/filesStore.ts";
 
 import Upload from "./components/Upload/Upload.vue";
-import LayersContainer from "./views/Containers/LayersContainer.vue";
+import TracksContainer from "./views/Containers/TracksContainer.vue";
 import TimeLineContainer from "./views/Containers/TimeLineContainer.vue";
 import LayerPreviewContainer from "./views/Containers/LayerPreviewContainer.vue";
 import Canvas from "./views/Canvas/Canvas.vue";
@@ -29,7 +30,7 @@ const canvasItemsStore = useCanvasItemsStore();
 const filesStore = useFilesStore();
 const layoutStore = useLayoutStore();
 const timeStore = useTimeStore();
-
+const track_store = use_track_store();
 const { canvasItems } = storeToRefs(canvasItemsStore);
 const { magnetise, canvasContainerWidth, canvasContainerHeight } = storeToRefs(settingsStore);
 
@@ -83,6 +84,8 @@ async function handleAddFileToCanvas(parsedFile: ParsedFile) {
 
   const canvasItem = await parse(parsedFile.file, { width: canvasWidth, height: canvasHeight });
   canvasItemsStore.addCanvasItem(canvasItem);
+  const id = track_store.create_track({});
+  track_store.add_item_to_track(id, canvasItem);
   actionHistoryStore.saveCanvasItemAdd(canvasItem);
 }
 
@@ -114,8 +117,8 @@ async function handleAddFileToCanvas(parsedFile: ParsedFile) {
 
         <CanvasActions @zoom="handleZoom" @play="handlePlay" />
 
-        <div class="layers">
-          <LayersContainer />
+        <div class="tracks">
+          <TracksContainer />
           <TimeLineContainer />
         </div>
       </div>
@@ -155,7 +158,7 @@ async function handleAddFileToCanvas(parsedFile: ParsedFile) {
 }
 .bottom-container {
   width: 100%;
-  .layers {
+  .tracks {
     display: grid;
     width: 100%;
     grid-template-columns: 400px auto;

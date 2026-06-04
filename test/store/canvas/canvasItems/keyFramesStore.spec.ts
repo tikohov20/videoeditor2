@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
 import { useCanvasItemsStore } from "../../../../src/store/canvasItemsStore";
-import { useKeyFramesStore } from "../../../../src/store/canvas/canvasItems/keyFramesStore";
+import { useKeyFramesStore } from "@/store/canvas/keyFramesStore.ts";
 import { createCanvasItem } from "../../../helpers/canvasItem";
 
 describe("canvas item keyframes store", () => {

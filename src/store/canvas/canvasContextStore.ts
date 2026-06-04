@@ -8,11 +8,9 @@ function createOffscreenCanvas(width: number, height: number) {
     if (typeof window !== "undefined" && window.OffscreenCanvas) {
         return new OffscreenCanvas(width, height);
     }
-
     if (typeof document !== "undefined") {
         return document.createElement("canvas");
     }
-
     return null;
 }
 

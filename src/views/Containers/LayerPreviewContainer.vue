@@ -1,6 +1,6 @@
 <script setup lang="ts">
 
-import LayerPreview from "../Layers/LayerPreview.vue";
+import LayerPreview from "@/views/Tracks/LayerPreview.vue";
 import { storeToRefs } from "pinia";
 import { useCanvasUtilsStore } from "../../store/canvas/canvasUtilsStore.ts";
 import { useCanvasItemsStore } from "../../store/canvasItemsStore.ts";

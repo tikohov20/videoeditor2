@@ -8,21 +8,21 @@ import { faClock } from "@fortawesome/free-regular-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
 
 interface Props {
-  layer: CanvasItem
+  track: CanvasItem
 }
 const canvasItemsStore = useCanvasItemsStore();
 const timeStore = useTimeStore();
 
 const props = defineProps<Props>();
-const { layer } = props;
+const { track } = props;
 
 const disabled = computed(() => {
-  if(!layer.keyframes) return false;
+  if(!track.keyframes) return false;
 
-  return !layer.keyframes[timeStore.timeStamp];
+  return !track.keyframes[timeStore.timeStamp];
 })
 
-function handleInput(e: HtmlInputEvent, key: keyof typeof layer) {
+function handleInput(e: HtmlInputEvent, key: keyof typeof track) {
   let value;
   try {
     value = number(e.target.value);
@@ -30,25 +30,25 @@ function handleInput(e: HtmlInputEvent, key: keyof typeof layer) {
     value = 0;
   }
 
-  if (layer.keyframes) {
-    if(layer.keyframes[timeStore.timeStamp]) {
+  if (track.keyframes) {
+    if(track.keyframes[timeStore.timeStamp]) {
       // @ts-ignore
-      layer.keyframes[timeStore.timeStamp][key] = value;
+      track.keyframes[timeStore.timeStamp][key] = value;
     }
     return;
   }
 
   const dimensions = {
-    width: layer.width,
-    height: layer.height
+    width: track.width,
+    height: track.height
   }
   const coordinates = {
-    x: layer.x,
-    y: layer.y
+    x: track.x,
+    y: track.y
   }
 
-  let rotation = layer.rotation;
-  let opacity = layer.opacity;
+  let rotation = track.rotation;
+  let opacity = track.opacity;
 
   if (key === 'x' || key === 'y') {
     coordinates[key] = value;
@@ -66,56 +66,56 @@ function handleInput(e: HtmlInputEvent, key: keyof typeof layer) {
     opacity = value;
   }
 
-  canvasItemsStore.updateCanvasItemProperties(layer.id, { coordinates, dimensions, rotation, opacity })
+  canvasItemsStore.updateCanvasItemProperties(track.id, { coordinates, dimensions, rotation, opacity })
 }
 
 function addOrRemoveKeyframe() {
-  if (!layer) return;
+  if (!track) return;
 
-  canvasItemsStore.addOrRemoveKeyFrameToCanvasItem(layer.id, timeStore.timeStamp)
+  canvasItemsStore.addOrRemoveKeyFrameToCanvasItem(track.id, timeStore.timeStamp)
 }
 </script>
 
 <template>
-  <div class="layer-action-transform">
-    <div class="layer-action-transform-actions">
+  <div class="track-action-transform">
+    <div class="track-action-transform-actions">
       <a class="icon" @click="addOrRemoveKeyframe">
         <FontAwesomeIcon :icon="faClock" />
       </a>
       <div>
         <label>Position X</label>
-        <input class="input" :disabled="disabled" :value="layer.x" @input="e => handleInput(e as HtmlInputEvent, 'x')" type="text" />
+        <input class="input" :disabled="disabled" :value="track.x" @input="e => handleInput(e as HtmlInputEvent, 'x')" type="text" />
       </div>
       <div>
         <label>Position Y</label>
-        <input class="input" :disabled="disabled" :value="layer.y" @input="e => handleInput(e as HtmlInputEvent, 'y')" type="text" />
+        <input class="input" :disabled="disabled" :value="track.y" @input="e => handleInput(e as HtmlInputEvent, 'y')" type="text" />
       </div>
       <div></div>
       <div>
         <label>Width</label>
-        <input class="input" :disabled="disabled" :value="layer.width" @input="e => handleInput(e as HtmlInputEvent, 'width')" type="text" />
+        <input class="input" :disabled="disabled" :value="track.width" @input="e => handleInput(e as HtmlInputEvent, 'width')" type="text" />
       </div>
       <div>
         <label>Height</label>
-        <input class="input" :disabled="disabled" :value="layer.height" @input="e => handleInput(e as HtmlInputEvent, 'height')" type="text" />
+        <input class="input" :disabled="disabled" :value="track.height" @input="e => handleInput(e as HtmlInputEvent, 'height')" type="text" />
       </div>
       <div></div>
       <div>
         <label>Rotation</label>
-        <input class="input" :disabled="disabled" :value="layer.rotation" @input="e => handleInput(e as HtmlInputEvent, 'rotation')" type="text" />
+        <input class="input" :disabled="disabled" :value="track.rotation" @input="e => handleInput(e as HtmlInputEvent, 'rotation')" type="text" />
       </div>
       <div></div>
       <div></div>
       <div>
         <label>Opacity</label>
-        <input class="input" :disabled="disabled" :value="layer.opacity" @input="e => handleInput(e as HtmlInputEvent, 'opacity')" type="text" />
+        <input class="input" :disabled="disabled" :value="track.opacity" @input="e => handleInput(e as HtmlInputEvent, 'opacity')" type="text" />
       </div>
     </div>
   </div>
 </template>
 
 <style lang="scss" scoped>
-.layer-action-transform-actions {
+.track-action-transform-actions {
   display: grid;
   grid-template-columns: 16px auto auto;
   grid-column-gap: 8px;

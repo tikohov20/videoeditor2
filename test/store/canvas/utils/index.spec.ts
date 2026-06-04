@@ -3,7 +3,7 @@ import { describe, it, expect, beforeEach } from "vitest";
 import { createPinia, setActivePinia, storeToRefs } from "pinia";
 import canvasItemsState from "../../../states/state-2.json";
 import { useCanvasItemsStore } from "../../../../src/store/canvasItemsStore";
-import { stickCanvasItemToImportantPositions } from "../../../../src/store/canvas/utils";
+import { stickCanvasItemToImportantPositions } from "@/store/canvas/utils.ts";
 describe("Canvas Store Utils", () => {
     describe("stickCanvasItemToImportantPositions canvas points", () => {
         beforeEach(() => {

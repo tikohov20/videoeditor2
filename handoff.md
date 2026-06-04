@@ -115,14 +115,14 @@ Important files to inspect:
 - `src/store/timeStore.ts`: current timestamp and timeline scaling.
 - `src/store/canvas/canvasUtilsStore.ts`: canvas hit testing, dragging, resizing, timeline move/trim.
 - `src/store/canvas/canvasContextStore.ts`: canvas setup and render watchers.
-- `src/lib/parsers/index.ts`: file-type parser dispatch.
+- `src/lib/parsers/utils.ts`: file-type parser dispatch.
 - `src/lib/parsers/image.ts`: image decoding.
 - `src/lib/parsers/gif.ts`: GIF decoding.
 - `src/lib/parsers/video.ts`: video render item creation.
-- `src/lib/parsers/mp4/index.ts`: MP4 parsing and WebCodecs frame extraction.
-- `src/lib/renderer/index.ts`: canvas render loop.
-- `src/lib/keyframes/index.ts`: keyframe interpolation.
-- `src/lib/export/index.ts`: MP4 export.
+- `src/lib/parsers/mp4/utils.ts`: MP4 parsing and WebCodecs frame extraction.
+- `src/lib/renderer/utils.ts`: canvas render loop.
+- `src/lib/keyframes/utils.ts`: keyframe interpolation.
+- `src/lib/export/utils.ts`: MP4 export.
 - `src/components/TimeLine.vue`: timeline shell.
 - `src/components/MediaTracks/MediaTrack.vue`: timeline clip UI.
 - `src/views/Canvas/Canvas.vue`: canvas DOM and mouse events.
@@ -156,7 +156,7 @@ legacy/                           Reference copy of the earlier prototype.
 
 ## Media Parsing Behavior To Preserve
 
-Media parsing begins in `src/lib/parsers/index.ts`.
+Media parsing begins in `src/lib/parsers/utils.ts`.
 
 Supported file types:
 
@@ -198,7 +198,7 @@ Text parser:
 
 ## Rendering Behavior To Preserve
 
-Rendering happens in `src/lib/renderer/index.ts`.
+Rendering happens in `src/lib/renderer/utils.ts`.
 
 Core behavior:
 
@@ -234,7 +234,7 @@ drawInstruction(ctx, instruction);
 
 ## Export Behavior To Preserve
 
-Export happens in `src/lib/export/index.ts`.
+Export happens in `src/lib/export/utils.ts`.
 
 Current flow:
 
@@ -303,7 +303,7 @@ Current timeline integration:
 
 ## Keyframe Behavior To Preserve
 
-Keyframes are currently handled by `src/lib/keyframes/index.ts`.
+Keyframes are currently handled by `src/lib/keyframes/utils.ts`.
 
 Animated fields:
 

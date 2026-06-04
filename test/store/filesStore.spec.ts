@@ -4,7 +4,7 @@ import { useFilesStore } from "../../src/store/filesStore";
 
 const parseMock = vi.hoisted(() => vi.fn());
 
-vi.mock("../../src/lib/parsers/index.ts", () => ({
+vi.mock("../../src/lib/parsers/utils.ts", () => ({
     parse: parseMock,
 }));
 

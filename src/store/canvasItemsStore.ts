@@ -65,22 +65,7 @@ export const useCanvasItemsStore = defineStore('canvasItems', {
                     scaleX: item.width / item.initialWidth,
                     scaleY: item.height / item.initialHeight
                 });
-
                 item.preview.renderItemId = item.id;
-                // data.duration = item.duration;
-                // data.matrix = getTransformationMatrix({
-                //     x: item.x,
-                //     y: item.y,
-                //     rotation: {
-                //         angle: item.rotation,
-                //         x: item.width / 2,
-                //         y: item.height / 2
-                //     },
-                //     scaleX: item.width / item.initialWidth,
-                //     scaleY: item.height / item.initialHeight
-                // });
-                // data.x = item.x;
-                // data.y = item.y;
                 return item;
             } catch (e) {
                 item.bitMap = null;

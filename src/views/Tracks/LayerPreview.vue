@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, toRefs } from "vue";
 import { CanvasItem } from "@/types.ts";
-import { useKeyFramesStore } from "@/store/canvas/canvasItems/keyFramesStore.ts";
+import { useKeyFramesStore } from "@/store/canvas/keyFramesStore.js";
 
 interface Props {
   canvasItem: CanvasItem | null
