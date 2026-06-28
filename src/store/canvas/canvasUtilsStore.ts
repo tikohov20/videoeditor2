@@ -163,16 +163,12 @@ export const useCanvasUtilsStore = defineStore('canvasUtilsStore', () => {
                 initialMouseX,
                 initialWidth,
                 initialHeight,
-                actionType
+                actionType,
             } = canvasItemMouseMoveData.value;
-
-            if ( !canvasItem ) return;
-
+            if (!canvasItem) return;
             const { offsetX: offsetXInitial, offsetY: offsetYInitial } = event;
-
             const offsetX = Math.round(offsetXInitial * settingsStore.canvasRatio.x);
             const offsetY = Math.round(offsetYInitial * settingsStore.canvasRatio.y);
-
             if (isResizing) {
                 const coordinates = {} as any;
                 const dimensions = {} as any;
@@ -213,19 +209,9 @@ export const useCanvasUtilsStore = defineStore('canvasUtilsStore', () => {
             }
             let x = initialX + offsetX - initialMouseX;
             let y = initialY + offsetY - initialMouseY;
-
             if (magnetise.value) {
                 [x, y] = stickCanvasItemToImportantPositions(x, y, canvasItem, canvasItems.value);
             }
-
-            if(canvasItem.keyframes) {
-                if (canvasItem.keyframes[timeStamp.value]) {
-                    canvasItem.keyframes[timeStamp.value].x = x
-                    canvasItem.keyframes[timeStamp.value].y = y
-                }
-                return;
-            }
-
             canvasItemsStore.moveCanvasItem(canvasItem.id, x, y);
         })();
     }
@@ -237,12 +223,10 @@ export const useCanvasUtilsStore = defineStore('canvasUtilsStore', () => {
     function moveTrackItem(id: number, startMs: number): CanvasItem {
         const canvasItem = canvasItemsStore.canvasItem(id)
         if (!canvasItem) throw new Error('Item not found');
-
         const timing = moveClip({
             startMs: canvasItem.start,
             durationMs: canvasItem.duration,
         }, startMs);
-
         canvasItem.preview.start = timing.startMs;
         canvasItem.preview.id = Math.random();
         canvasItem.start = timing.startMs;

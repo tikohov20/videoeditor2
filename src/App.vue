@@ -40,7 +40,6 @@ const cursor = ref('initial');
 
 const animation = createAnimation(30, (_increment) => {
   timeStore.setFrame(timeStore.frame + 1);
-  // timeStore.timeStamp += _increment;
 })
 
 onMounted(() => {
@@ -67,25 +66,29 @@ function handlePlay() {
   }
 }
 
-let isPreviousMetaOrCtrl = false;
-window.addEventListener('keydown', function(ev: KeyboardEvent) {
-  isPreviousMetaOrCtrl = ev.metaKey || ev.ctrlKey;
-  if (ev.code === 'ArrowRight')
-  {
-    ev.preventDefault();
-    return void timeStore.setFrame(timeStore.frame + 1);
-  }
-  if (ev.code === 'ArrowLeft')
-  {
-    ev.preventDefault();
-    return void timeStore.setFrame(timeStore.frame - 1);
-  }
-  if (isPreviousMetaOrCtrl && ev.code === 'KeyZ') {
-    if (ev.target instanceof HTMLBodyElement){
+onMounted(() => {
+  let isPreviousMetaOrCtrl = false;
+  window.addEventListener('keydown', function(ev: KeyboardEvent) {
+    isPreviousMetaOrCtrl = ev.metaKey || ev.ctrlKey;
+    if (ev.code === 'ArrowRight')
+    {
+      ev.stopPropagation();
       ev.preventDefault();
-      return void actionHistoryStore.moveBack();
+      return void timeStore.setFrame(timeStore.frame + 1);
     }
-  }
+    if (ev.code === 'ArrowLeft')
+    {
+      ev.stopPropagation();
+      ev.preventDefault();
+      return void timeStore.setFrame(timeStore.frame - 1);
+    }
+    if (isPreviousMetaOrCtrl && ev.code === 'KeyZ') {
+      if (ev.target instanceof HTMLBodyElement){
+        ev.preventDefault();
+        return void actionHistoryStore.moveBack();
+      }
+    }
+  });
 });
 
 async function handleAddFileToCanvas(parsedFile: ParsedFile) {

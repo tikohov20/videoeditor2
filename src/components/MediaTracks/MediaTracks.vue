@@ -19,6 +19,7 @@ const scaling = computed(() => timelineScaling.value ?? 1);
 <template>
   <div class="media-tracks">
     <MediaTrack
+        :class="{active: canvasItem.isActive}"
         :scaling="scaling"
         v-for="canvasItem in canvasItems"
         :key="canvasItem.preview.id"
@@ -30,5 +31,10 @@ const scaling = computed(() => timelineScaling.value ?? 1);
   </div>
 </template>
 
-<style scoped>
+<style lang="scss" scoped>
+.active {
+  :deep(.media-track-item) {
+    border: 2px solid #266dcd !important;
+  }
+}
 </style>

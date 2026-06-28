@@ -129,6 +129,7 @@ function handleKeyframeClick(time: number) {
 
 <style lang="scss" scoped>
 .media-track-item {
+  border: 2px solid transparent;
   height: $timelineLayerHeight;
   background-color: #1a1a1a;
   position: relative;

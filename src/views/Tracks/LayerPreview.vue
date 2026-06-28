@@ -23,6 +23,10 @@ const isDisabled = computed(() => {
   return !!keyFramesStore.getKeyFrames(canvasItem.value?.id);
 });
 
+const hasKeyframeNow = computed(() => {
+  return !!canvasItem.value?.keyframes?.[timeStore.timeStamp];
+})
+
 const canvasItemLayout = computed(
     {
       get() {
@@ -67,7 +71,6 @@ function handleInput(name: string, e: HtmlInputEvent) {
 }
 function addOrRemoveKeyframe() {
   if (!canvasItem.value) return;
-
   canvasItemsStore.addOrRemoveKeyFrameToCanvasItem(canvasItem.value.id, timeStore.timeStamp)
 }
 </script>
@@ -75,22 +78,24 @@ function addOrRemoveKeyframe() {
 <template>
   <div class="layer-preview">
     <div class="layer-template" v-if="canvasItem">
-      <h2>Transform</h2>
+      <div class="transform">
+        <h2>Transform</h2>
+        <a class="keyframe-button" :class="{active: hasKeyframeNow}" @click="addOrRemoveKeyframe">
+          <FontAwesomeIcon size="sm" :icon="faClock" />
+        </a>
+      </div>
       <div class="form-group">
         <div class="form-item">
           <label>
             Position X
           </label>
-          <a class="icon" @click="addOrRemoveKeyframe">
-            <FontAwesomeIcon :icon="faClock" />
-          </a>
           <div>
             <input
-                :disabled="isDisabled"
-                class="input"
-                type="number"
-                :value="canvasItemLayout.coordinates.x"
-                @input="handleInput('coordinates.x', $event as HtmlInputEvent)"
+              :disabled="isDisabled"
+              class="input"
+              type="number"
+              :value="canvasItemLayout.coordinates.x"
+              @input="handleInput('coordinates.x', $event as HtmlInputEvent)"
             />
           </div>
         </div>
@@ -100,11 +105,11 @@ function addOrRemoveKeyframe() {
           </label>
           <div>
             <input
-                :disabled="isDisabled"
-                class="input"
-                type="number"
-                v-model="canvasItemLayout.coordinates.y"
-                @input="handleInput('coordinates.y', $event as HtmlInputEvent)"
+              :disabled="isDisabled"
+              class="input"
+              type="number"
+              v-model="canvasItemLayout.coordinates.y"
+              @input="handleInput('coordinates.y', $event as HtmlInputEvent)"
             />
           </div>
         </div>
@@ -114,12 +119,11 @@ function addOrRemoveKeyframe() {
           </label>
           <div>
             <input
-                :disabled="isDisabled"
-                class="input"
-                type="number"
-                v-model="canvasItemLayout.dimensions.width"
-                @input="handleInput('dimensions.width', $event as HtmlInputEvent)"
-
+              :disabled="isDisabled"
+              class="input"
+              type="number"
+              v-model="canvasItemLayout.dimensions.width"
+              @input="handleInput('dimensions.width', $event as HtmlInputEvent)"
             />
           </div>
         </div>
@@ -129,11 +133,11 @@ function addOrRemoveKeyframe() {
           </label>
           <div>
             <input
-                :disabled="isDisabled"
-                class="input"
-                type="number"
-                v-model="canvasItemLayout.dimensions.height"
-                @input="handleInput('dimensions.height', $event as HtmlInputEvent)"
+              :disabled="isDisabled"
+              class="input"
+              type="number"
+              v-model="canvasItemLayout.dimensions.height"
+              @input="handleInput('dimensions.height', $event as HtmlInputEvent)"
             />
           </div>
         </div>
@@ -174,16 +178,32 @@ function addOrRemoveKeyframe() {
 
 <style lang="scss" scoped>
 .layer-preview {
+  @include user-select-none;
+  @include hide-scrollbar;
   padding: 12px;
   width:100%;
   height: 100%;
 }
 
 .layer-template {
-  h2 {
+  .transform {
+    display: flex;
+    align-items: center;
+    gap: 6px;
     margin-bottom: 6px;
-    font-size: 14px;
-    font-weight: 600;
+    .keyframe-button {
+      color: $color-primary-dark;
+      height: 14px;
+      &.active {
+        color: #266dcd;
+      }
+    }
+    h2 {
+      margin-bottom: 6px;
+      font-size: 14px;
+      line-height: 14px;
+      font-weight: 600;
+    }
   }
 }
 
@@ -215,15 +235,6 @@ function addOrRemoveKeyframe() {
 
   a {
     color: #ff0000;
-  }
-}
-
-.add-keyframe-button {
-  margin-top: 16px;
-  padding: 8px;
-
-  &:hover {
-    border-color: $blue;
   }
 }
 </style>

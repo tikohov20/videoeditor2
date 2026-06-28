@@ -124,29 +124,33 @@ export const useCanvasItemsStore = defineStore('canvasItems', {
             } else {
                 canvasItem = this.canvasItem(id);
             }
-
             if (!canvasItem) return;
-
             if (properties.dimensions) {
                 canvasItem.width = properties.dimensions.width;
                 canvasItem.height = properties.dimensions.height;
             }
-
             if (isNumber(properties.rotation)) {
                 canvasItem.rotation = properties.rotation;
             }
-
             if (isNumber(properties.opacity)) {
                 canvasItem.opacity = properties.opacity;
             }
-
+            if (canvasItem.keyframes && !canvasItem.keyframes[timeStamp.value])
+                this.addOrRemoveKeyFrameToCanvasItem(canvasItem.id, timeStamp.value);
             if (canvasItem.keyframes?.[timeStamp.value]) {
-                canvasItem.keyframes[timeStamp.value].x = properties.coordinates.x
-                canvasItem.keyframes[timeStamp.value].y = properties.coordinates.y
-                canvasItem.keyframes[timeStamp.value].width = properties.dimensions.width
-                canvasItem.keyframes[timeStamp.value].height = properties.dimensions.height
+                if (properties.coordinates) {
+                    canvasItem.keyframes[timeStamp.value].x = properties.coordinates.x;
+                    canvasItem.keyframes[timeStamp.value].y = properties.coordinates.y;
+                }
+                if (properties.dimensions) {
+                    canvasItem.keyframes[timeStamp.value].width = properties.dimensions.width;
+                    canvasItem.keyframes[timeStamp.value].height = properties.dimensions.height;
+                }
+                if (isNumber(properties.opacity))
+                    canvasItem.keyframes[timeStamp.value].opacity = properties.opacity;
+                if (isNumber(properties.rotation))
+                    canvasItem.keyframes[timeStamp.value].rotation = properties.rotation;
             }
-
             updateCanvasItemMatrix(canvasItem);
             return canvasItem;
         },
@@ -156,6 +160,14 @@ export const useCanvasItemsStore = defineStore('canvasItems', {
                 throw new Error('Item doesnt exist')
             canvasItem.x = x;
             canvasItem.y = y;
+            const timeStore = useTimeStore();
+            const { timeStamp } = storeToRefs(timeStore);
+            if (canvasItem.keyframes) {
+                if (!canvasItem.keyframes[timeStamp.value])
+                    this.addOrRemoveKeyFrameToCanvasItem(canvasItem.id, timeStamp.value);
+                canvasItem.keyframes[timeStamp.value].x = x
+                canvasItem.keyframes[timeStamp.value].y = y
+            }
             if (canvasItem.matrix instanceof DOMMatrix) {
                 canvasItem.matrix = getTransformationMatrix({
                     x: canvasItem.x,
@@ -173,13 +185,10 @@ export const useCanvasItemsStore = defineStore('canvasItems', {
         },
         addOrRemoveKeyFrameToCanvasItem(id: number, timeStamp: number) {
             const canvasItem = this.canvasItem(id);
-
             if(!canvasItem) return;
-
             if (!canvasItem.keyframes) {
                 canvasItem.keyframes = {};
             }
-
             if(!canvasItem.keyframes[timeStamp]) {
                 canvasItem.keyframes[timeStamp] = {
                     x: canvasItem.x,
@@ -189,14 +198,12 @@ export const useCanvasItemsStore = defineStore('canvasItems', {
                     opacity: canvasItem.opacity,
                     rotation: canvasItem.rotation
                 };
-
                 if(!canvasItem.keyframes[0]) {
                     canvasItem.keyframes[0] = { ...canvasItem.keyframes[timeStamp] }
                 }
             } else {
                 delete canvasItem.keyframes[timeStamp];
             }
-
             if(!Object.keys(canvasItem.keyframes).length) {
                 canvasItem.keyframes = null;
             }
