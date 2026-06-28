@@ -1,14 +1,23 @@
 <script setup lang="ts">
 
+import { computed } from "vue";
+import { createTimelineZoom, timeToPixels } from "@/lib/timeline";
 import { KeyFrame } from "@/lib/shared/types.ts";
+import { useTimeStore } from "@/store/timeStore.ts";
 
 interface Props {
   keyFrame: KeyFrame,
   time: number
 }
+const timeStore = useTimeStore();
+
+const timelineZoom = computed(() => {
+  return createTimelineZoom(timeStore.timelineScaling * 100);
+});
+
 const keyframeStyles = (time: number) => {
   return {
-    transform: `translate(calc(${time / 160}rem - 50%), -50%)`
+    transform: `translate(calc(${timeToPixels(time, timelineZoom.value)}px - 50%), -50%)`
   }
 }
 

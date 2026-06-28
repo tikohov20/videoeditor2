@@ -1,18 +1,14 @@
 <script setup lang="ts">
-import {computed, ref} from "vue";
+import { ref } from "vue";
 import Markings from "./Markings.vue";
 import { useTimeStore } from "@/store/timeStore.ts";
 
-let duration = ref(30e3);
-
-const markingsEnd = computed(() => {
-  return duration.value * 1e-3;
-});
+const durationMs = ref(30e3);
 
 const timeStore = useTimeStore();
 
 function handleClick(e: MouseEvent) {
-  timeStore.setTimeStampByPixels(e.offsetX)
+  timeStore.setTimeStampByPixels(e.offsetX);
 }
 
 
@@ -20,13 +16,13 @@ function handleClick(e: MouseEvent) {
 
 <template>
   <div @click="handleClick" class="ruler">
-    <Markings :end="markingsEnd" />
+    <Markings :duration-ms="durationMs" />
   </div>
 </template>
 
 <style lang="scss" scoped>
 .ruler {
-  height: 2rem;
+  height: 32px;
   display: inline-flex;
   :deep(.markers) {
     pointer-events: none;

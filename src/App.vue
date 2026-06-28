@@ -2,16 +2,17 @@
 import './lib/keyframes/index.ts';
 import { onMounted, ref } from "vue";
 import { storeToRefs } from "pinia";
-
 import { parse } from "./lib/parsers";
+import pinia from "./store/index.ts";
 import { useCanvasItemsStore } from "./store/canvasItemsStore.ts";
+import { useTrackStore } from "@/store/trackStore.js";
 import { exportCanvas } from "./lib/export";
 import { useActionHistoryStore } from "./store/actionHistoryStore.ts";
 import { useCanvasContextStore } from "./store/canvas/canvasContextStore.ts";
 import { ParsedFile, useFilesStore } from "./store/filesStore.ts";
 
 import Upload from "./components/Upload/Upload.vue";
-import LayersContainer from "./views/Containers/LayersContainer.vue";
+import TracksContainer from "./views/Containers/TracksContainer.vue";
 import TimeLineContainer from "./views/Containers/TimeLineContainer.vue";
 import LayerPreviewContainer from "./views/Containers/LayerPreviewContainer.vue";
 import Canvas from "./views/Canvas/Canvas.vue";
@@ -29,7 +30,7 @@ const canvasItemsStore = useCanvasItemsStore();
 const filesStore = useFilesStore();
 const layoutStore = useLayoutStore();
 const timeStore = useTimeStore();
-
+const trackStore = useTrackStore();
 const { canvasItems } = storeToRefs(canvasItemsStore);
 const { magnetise, canvasContainerWidth, canvasContainerHeight } = storeToRefs(settingsStore);
 
@@ -37,8 +38,9 @@ const canvasComponent = ref<InstanceType<typeof Canvas>>();
 const files = ref<IFile[]>([]);
 const cursor = ref('initial');
 
-const animation = createAnimation(60, (increment) => {
-  timeStore.timeStamp += increment;
+const animation = createAnimation(timeStore.fps, (_increment) => {
+  console.log('here');
+  timeStore.setFrame(timeStore.frame + 1);
 })
 
 onMounted(() => {
@@ -50,7 +52,7 @@ async function handleUpload(file: File) {
 }
 
 function exportCanvasMP4() {
-  exportCanvas(canvasContextStore.canvas as HTMLCanvasElement, canvasItems.value, 0, 3000, 30, 3_500_000, layoutStore.canvasData.width, layoutStore.canvasData.height);
+  exportCanvas(canvasContextStore.canvas as HTMLCanvasElement, canvasItems.value, 0, 4000, timeStore.fps, 3_500_000, layoutStore.canvasData.width, layoutStore.canvasData.height);
 }
 
 function handleZoom(scale: Scale) {
@@ -65,16 +67,29 @@ function handlePlay() {
   }
 }
 
-let isPreviousMetaOrCtrl = false;
-window.addEventListener('keydown', function(ev: KeyboardEvent) {
-  isPreviousMetaOrCtrl = ev.metaKey || ev.ctrlKey;
-
-  if(isPreviousMetaOrCtrl && ev.code === "KeyZ") {
-    if (ev.target instanceof HTMLBodyElement){
+onMounted(() => {
+  let isPreviousMetaOrCtrl = false;
+  window.addEventListener('keydown', function(ev: KeyboardEvent) {
+    isPreviousMetaOrCtrl = ev.metaKey || ev.ctrlKey;
+    if (ev.code === 'ArrowRight')
+    {
+      ev.stopPropagation();
       ev.preventDefault();
-      actionHistoryStore.moveBack();
+      return void timeStore.setFrame(timeStore.frame + 1);
     }
-  }
+    if (ev.code === 'ArrowLeft')
+    {
+      ev.stopPropagation();
+      ev.preventDefault();
+      return void timeStore.setFrame(timeStore.frame - 1);
+    }
+    if (isPreviousMetaOrCtrl && ev.code === 'KeyZ') {
+      if (ev.target instanceof HTMLBodyElement){
+        ev.preventDefault();
+        return void actionHistoryStore.moveBack();
+      }
+    }
+  });
 });
 
 async function handleAddFileToCanvas(parsedFile: ParsedFile) {
@@ -83,7 +98,14 @@ async function handleAddFileToCanvas(parsedFile: ParsedFile) {
 
   const canvasItem = await parse(parsedFile.file, { width: canvasWidth, height: canvasHeight });
   canvasItemsStore.addCanvasItem(canvasItem);
-  actionHistoryStore.saveCanvasItemAction(canvasItem);
+  const id = trackStore.createTrack({});
+  trackStore.addItemToTrack(id, canvasItem);
+  console.log(trackStore);
+  actionHistoryStore.saveCanvasItemAdd(canvasItem);
+}
+
+function exportPinia() {
+  pinia.$_export();
 }
 
 </script>
@@ -114,8 +136,8 @@ async function handleAddFileToCanvas(parsedFile: ParsedFile) {
 
         <CanvasActions @zoom="handleZoom" @play="handlePlay" />
 
-        <div class="layers">
-          <LayersContainer />
+        <div class="tracks">
+          <TracksContainer />
           <TimeLineContainer />
         </div>
       </div>
@@ -123,6 +145,7 @@ async function handleAddFileToCanvas(parsedFile: ParsedFile) {
         <Upload @upload="handleUpload" v-model="files" :allowed-types="['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'video/mp4', 'video/quicktime']"/>
         <button @click="exportCanvasMP4">Download</button>
         <button @click="actionHistoryStore.moveBack">Back</button>
+        <button @click="exportPinia">Export state</button>
       </div>
     </div>
   </div>
@@ -140,7 +163,7 @@ async function handleAddFileToCanvas(parsedFile: ParsedFile) {
     grid-template-columns: auto 1024px 300px;
 
     .player-hat {
-      height: 3rem;
+      height: 48px;
       margin: 0 auto;
       width: 100%;
       border: 1px solid #555555;
@@ -155,13 +178,13 @@ async function handleAddFileToCanvas(parsedFile: ParsedFile) {
 }
 .bottom-container {
   width: 100%;
-  .layers {
+  .tracks {
     display: grid;
     width: 100%;
-    grid-template-columns: 25rem auto;
+    grid-template-columns: 300px auto;
   }
 }
 .left-container {
-  width: 400px;
+  width: 300px;
 }
 </style>

@@ -12,15 +12,31 @@ export const useSettingsStore = defineStore('settingsStore', () => {
 
     const canvasRatio = computed(() => {
         return {
-            x: canvasWidth.value / canvasContainerWidth.value,
-            y: canvasHeight.value / canvasContainerHeight.value,
+            x: canvasWidth.value / Math.max(1, canvasContainerWidth.value),
+            y: canvasHeight.value / Math.max(1, canvasContainerHeight.value),
         }
     })
+
+    function setCanvasContainerSize(width: number, height: number) {
+        canvasContainerWidth.value = width;
+        canvasContainerHeight.value = height;
+    }
+
+    function setCanvasSize(width: number, height: number) {
+        canvasWidth.value = width;
+        canvasHeight.value = height;
+    }
+
     return {
         magnetise,
 
         canvasContainerWidth,
         canvasContainerHeight,
-        canvasRatio
+        canvasWidth,
+        canvasHeight,
+        canvasRatio,
+
+        setCanvasContainerSize,
+        setCanvasSize,
     }
 })

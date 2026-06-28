@@ -1,5 +1,6 @@
 import { number } from "mathjs";
 import { KeyFrames } from "@/lib/shared/types.ts";
+import { normalizeTimeMs } from "@/lib/time";
 
 const fields = ['width', 'height', 'x', 'y', 'opacity', 'rotation'];
 
@@ -8,6 +9,8 @@ function animationFunction(delta: number, value: number) {
 }
 
 export function handleKeyframes(timestamp: number, keyframes: KeyFrames) {
+    timestamp = normalizeTimeMs(timestamp);
+
     const keyFrameTimestamps = Object.keys(keyframes)
         .map(time => +time)
         .sort((a, b) => a - b);

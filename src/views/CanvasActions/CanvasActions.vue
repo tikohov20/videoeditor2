@@ -14,6 +14,14 @@ function onZoom(zoom: Scale) {
   emits('zoom', zoom);
 }
 
+// Maybe should be in App.vue
+window.addEventListener('keydown', function(ev: KeyboardEvent) {
+  if (ev.code === 'Space')
+  {
+    ev.preventDefault();
+    return void onPlay();
+  }
+});
 function onPlay() {
   playing.value = !playing.value;
   emits('play');
@@ -63,7 +71,7 @@ function onPlay() {
   .right-actions, .center-actions {
     > a {
       @include icon-button();
-      margin-right: 1rem;
+      margin-right: 16px;
     }
   }
 }

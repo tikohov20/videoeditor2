@@ -21,23 +21,27 @@ export default defineConfig({
     },
     test: {
         environment: "jsdom",
+        exclude: [
+            "**/node_modules/**",
+            "**/dist/**",
+        ],
         globals: true,
-        server: {
-            deps: {
-                inline: ['vitest-canvas-mock']
-            }
-        },
+        // server: {
+        //     deps: {
+        //         inline: ['vitest-canvas-mock']
+        //     }
+        // },
         // canvas module doesn't support multi thread ?!
-        poolOptions: {
-            threads: {
-                singleThread: true
-            }
-        },
-        environmentOptions: {
-            jsdom: {
-                resources: 'usable',
-            },
-        },
+        // poolOptions: {
+            // threads: {
+                // singleThread: true
+            // }
+        // },
+        // environmentOptions: {
+        //     jsdom: {
+        //         resources: 'usable',
+        //     },
+        // },
         coverage: {
             provider: 'v8'
         },

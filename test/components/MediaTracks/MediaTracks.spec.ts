@@ -14,7 +14,8 @@ describe("MediaTracks", () => {
 
     it('renders properly with empty props', async () => {
         const wrapper = mount(MediaTracks, {props: {tracks: [], canvasItems: []}});
-        expect(wrapper.html()).to.contain("<div class=\"media-tracks\"></div>");
+        expect(wrapper.classes()).toContain("media-tracks");
+        expect(wrapper.findAllComponents({ name: "MediaTrack" })).toHaveLength(0);
     });
 
     it('Renders properly with non empty props', async () => {

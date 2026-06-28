@@ -4,6 +4,7 @@ import { drawItemEditBox } from "./utils.ts";
 import { handleKeyframes } from "../keyframes";
 import { getTransformationMatrix } from "../shared/helpers.ts";
 import { number } from "mathjs";
+import { normalizeTimeMs } from "@/lib/time";
 
 
 export async function renderTimestamp(
@@ -14,6 +15,7 @@ export async function renderTimestamp(
     drawTools = true,
     contextModifier?: (context: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D, renderItem: RenderItem) => void
 ) {
+    timeStamp = normalizeTimeMs(timeStamp);
 
     // @ts-ignore
     const { width, height } = canvas;
@@ -31,14 +33,20 @@ export async function renderTimestamp(
 
     context.reset();
 
-    for (const renderItem of renderItems) {
+    const renderQueue = [...renderItems].reverse();
+    const editBoxQueue: RenderItem[] = [];
+
+    for (const renderItem of renderQueue) {
         // await getFrame(timeStamp, renderItem) as ImageBitmap | VideoFrame | null;
         // return await delay(60);
 
         if (renderItem.isHidden) continue;
 
         if(renderItem.itemType === RenderItemTypes.TEXT) {
-            renderText(renderItem as RenderItemText, timeStamp, context);
+            renderText(renderItem as RenderItemText, timeStamp, context, false);
+            if (drawTools && renderItem.isActive) {
+                editBoxQueue.push(renderItem);
+            }
             continue;
         }
 
@@ -95,9 +103,15 @@ export async function renderTimestamp(
         context.filter = "none";
         context.resetTransform();
         if (drawTools && renderItem.isActive) {
-            drawItemEditBox(context, {...renderItem, ...keyFrameresult})
+            editBoxQueue.push({...renderItem, ...keyFrameresult});
         }
         // context.resetTransform();
+    }
+
+    for (const renderItem of editBoxQueue) {
+        context.resetTransform();
+        drawItemEditBox(context, renderItem);
+        context.resetTransform();
     }
 }
 

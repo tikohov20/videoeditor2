@@ -9,29 +9,32 @@ interface Props {
   tracks: TrackItems,
   canvasItems: CanvasItems
 }
-
-const { canvasItems } = defineProps<Props>();
-const emit            = defineEmits(['moveTrackItem', 'resizeTrackItem']);
-
+const { canvasItems }     = defineProps<Props>();
+const emit                = defineEmits(['moveTrackItem', 'resizeTrackItem']);
 const timeStore           = useTimeStore();
 const { timelineScaling } = storeToRefs(timeStore);
-const scaling = computed(() => timelineScaling.value ?? 2);
-
+const scaling = computed(() => timelineScaling.value ?? 1);
 </script>
 
 <template>
   <div class="media-tracks">
     <MediaTrack
+        :class="{active: canvasItem.isActive}"
         :scaling="scaling"
         v-for="canvasItem in canvasItems"
         :key="canvasItem.preview.id"
         :track="canvasItem.preview"
         :canvasItem="canvasItem"
-        @moveTrackItem="(id, offsetX) => emit('moveTrackItem', id, offsetX)"
-        @resizeTrackItem="(id, left, width) => emit('resizeTrackItem', id, left, width)"
+        @moveTrackItem="(id, startMs) => emit('moveTrackItem', id, startMs)"
+        @resizeTrackItem="(id, edge, deltaMs) => emit('resizeTrackItem', id, edge, deltaMs)"
     />
   </div>
 </template>
 
-<style scoped>
+<style lang="scss" scoped>
+.active {
+  :deep(.media-track-item) {
+    border: 2px solid #266dcd !important;
+  }
+}
 </style>

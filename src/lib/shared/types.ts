@@ -23,8 +23,7 @@ export const InitialY = 0;
 // [ScaleX, ?, ?, ScaleY, OffsetX, OffsetY]
 export const IndexMatrix =  [1,0,0,1,0,0];
 // preview
-export const DefaultImagePreviewSize = 6.25 // rem
-export const RemToMilliSeconds = 160; // lol
+export const DefaultImagePreviewSize = 100; // px
 
 export interface RenderItemPreview {
     id: number,

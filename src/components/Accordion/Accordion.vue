@@ -51,7 +51,7 @@ defineExpose({
 </template>
 
 <style lang="scss" scoped>
-$headingMargin: 1rem;
+$headingMargin: 16px;
 
 .accordion {
   padding: 0;
@@ -71,8 +71,8 @@ $headingMargin: 1rem;
     }
     .accordion-heading-icon {
       @include transition;
-      @include icon-container(1rem);
-      margin-right: .5rem;
+      @include icon-container(16px);
+      margin-right: 8px;
       color: $color-primary-dark;
     }
   }
@@ -96,7 +96,7 @@ $headingMargin: 1rem;
     > .accordion-content {
       max-height: 100vh;
       overflow: initial;
-      margin-left: 1.5rem;
+      margin-left: 24px;
       //@include transition;
     }
   }

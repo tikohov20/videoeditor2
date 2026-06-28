@@ -1,9 +1,18 @@
 import { defineStore, storeToRefs } from "pinia";
 import { ref, watch } from "vue";
-import { Canvas } from "canvas";
 import { renderTimestamp } from "@/lib/renderer";
 import { useTimeStore } from "../timeStore.ts";
 import { useCanvasItemsStore } from "../canvasItemsStore.ts";
+
+function createOffscreenCanvas(width: number, height: number) {
+    if (OffscreenCanvas) {
+        return new OffscreenCanvas(width, height);
+    }
+    // if (typeof document !== "undefined") {
+    //     return document.createElement("canvas");
+    // }
+    return null;
+}
 
 export const useCanvasContextStore = defineStore('canvas/canvasContextStore', () => {
     const timeStore = useTimeStore();
@@ -15,15 +24,14 @@ export const useCanvasContextStore = defineStore('canvas/canvasContextStore', ()
     const canvas = ref<HTMLCanvasElement | null>(null);
     const context = ref<CanvasRenderingContext2D | null>(null);
 
-    const offscreenCanvasHtml = window.OffscreenCanvas ? new OffscreenCanvas(1, 1) : (new Canvas(1, 1) as any); //idk walt TODO
-    const offscreenCanvas = ref<OffscreenCanvas | HTMLCanvasElement>(
+    const offscreenCanvasHtml = createOffscreenCanvas(1, 1);
+    const offscreenCanvas = ref<OffscreenCanvas | HTMLCanvasElement | null>(
         offscreenCanvasHtml
     );
-    const offscreenCanvasContext = ref<OffscreenCanvasRenderingContext2D>(offscreenCanvasHtml.getContext("2d", {
+    const offscreenCanvasContext = ref<OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D | null>(offscreenCanvasHtml?.getContext("2d", {
         desynchronized: true,
         willReadFrequently: true
-    }));
-
+    }) ?? null);
     function setup(htmlCanvas: HTMLCanvasElement) {
         canvas.value = htmlCanvas;
         context.value = htmlCanvas.getContext("2d", {
@@ -35,7 +43,7 @@ export const useCanvasContextStore = defineStore('canvas/canvasContextStore', ()
     async function renderCanvas() {
         if (!canvas.value || !context.value) return
 
-        if (allowRendering) {
+        if (allowRendering.value) {
             await renderTimestamp(canvas.value, context.value, timeStore.timeStamp, canvasItemsStore.canvasItems);
         }
     }

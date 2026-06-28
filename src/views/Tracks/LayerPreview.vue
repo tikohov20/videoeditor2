@@ -1,21 +1,31 @@
 <script setup lang="ts">
 import { computed, toRefs } from "vue";
+import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
+import { faClock } from "@fortawesome/free-regular-svg-icons";
 import { CanvasItem } from "@/types.ts";
-import { useKeyFramesStore } from "@/store/canvas/canvasItems/keyFramesStore.ts";
+import { useKeyFramesStore } from "@/store/canvas/keyFramesStore.js";
+import { useCanvasItemsStore } from "@/store/canvasItemsStore.ts";
+import { useTimeStore } from "@/store/timeStore.ts";
 
 interface Props {
   canvasItem: CanvasItem | null
 }
 
 const keyFramesStore = useKeyFramesStore();
-
+const canvasItemsStore = useCanvasItemsStore();
+const timeStore = useTimeStore();
 const props = defineProps<Props>();
 const emits = defineEmits(['input']);
 const { canvasItem } = toRefs(props);
 
 const isDisabled = computed(() => {
+  return false;
   return !!keyFramesStore.getKeyFrames(canvasItem.value?.id);
 });
+
+const hasKeyframeNow = computed(() => {
+  return !!canvasItem.value?.keyframes?.[timeStore.timeStamp];
+})
 
 const canvasItemLayout = computed(
     {
@@ -59,12 +69,21 @@ function handleInput(name: string, e: HtmlInputEvent) {
     [path[0]]: Number(e.target.value)
   }
 }
+function addOrRemoveKeyframe() {
+  if (!canvasItem.value) return;
+  canvasItemsStore.addOrRemoveKeyFrameToCanvasItem(canvasItem.value.id, timeStore.timeStamp)
+}
 </script>
 
 <template>
   <div class="layer-preview">
     <div class="layer-template" v-if="canvasItem">
-      <h2>Layout</h2>
+      <div class="transform">
+        <h2>Transform</h2>
+        <a class="keyframe-button" :class="{active: hasKeyframeNow}" @click="addOrRemoveKeyframe">
+          <FontAwesomeIcon size="sm" :icon="faClock" />
+        </a>
+      </div>
       <div class="form-group">
         <div class="form-item">
           <label>
@@ -72,11 +91,11 @@ function handleInput(name: string, e: HtmlInputEvent) {
           </label>
           <div>
             <input
-                :disabled="isDisabled"
-                class="input"
-                type="number"
-                :value="canvasItemLayout.coordinates.x"
-                @input="handleInput('coordinates.x', $event as HtmlInputEvent)"
+              :disabled="isDisabled"
+              class="input"
+              type="number"
+              :value="canvasItemLayout.coordinates.x"
+              @input="handleInput('coordinates.x', $event as HtmlInputEvent)"
             />
           </div>
         </div>
@@ -86,11 +105,11 @@ function handleInput(name: string, e: HtmlInputEvent) {
           </label>
           <div>
             <input
-                :disabled="isDisabled"
-                class="input"
-                type="number"
-                v-model="canvasItemLayout.coordinates.y"
-                @input="handleInput('coordinates.y', $event as HtmlInputEvent)"
+              :disabled="isDisabled"
+              class="input"
+              type="number"
+              v-model="canvasItemLayout.coordinates.y"
+              @input="handleInput('coordinates.y', $event as HtmlInputEvent)"
             />
           </div>
         </div>
@@ -100,12 +119,11 @@ function handleInput(name: string, e: HtmlInputEvent) {
           </label>
           <div>
             <input
-                :disabled="isDisabled"
-                class="input"
-                type="number"
-                v-model="canvasItemLayout.dimensions.width"
-                @input="handleInput('dimensions.width', $event as HtmlInputEvent)"
-
+              :disabled="isDisabled"
+              class="input"
+              type="number"
+              v-model="canvasItemLayout.dimensions.width"
+              @input="handleInput('dimensions.width', $event as HtmlInputEvent)"
             />
           </div>
         </div>
@@ -115,11 +133,11 @@ function handleInput(name: string, e: HtmlInputEvent) {
           </label>
           <div>
             <input
-                :disabled="isDisabled"
-                class="input"
-                type="number"
-                v-model="canvasItemLayout.dimensions.height"
-                @input="handleInput('dimensions.height', $event as HtmlInputEvent)"
+              :disabled="isDisabled"
+              class="input"
+              type="number"
+              v-model="canvasItemLayout.dimensions.height"
+              @input="handleInput('dimensions.height', $event as HtmlInputEvent)"
             />
           </div>
         </div>
@@ -131,7 +149,8 @@ function handleInput(name: string, e: HtmlInputEvent) {
             <input
                 :disabled="isDisabled"
                 class="input"
-                type="text"
+                type="number"
+                step="0.1"
                 v-model="canvasItemLayout.rotation"
                 @input="handleInput('rotation', $event as HtmlInputEvent)"
             />
@@ -145,7 +164,8 @@ function handleInput(name: string, e: HtmlInputEvent) {
             <input
                 :disabled="isDisabled"
                 class="input"
-                type="text"
+                type="number"
+                step="0.01"
                 v-model="canvasItemLayout.opacity"
                 @input="handleInput('opacity', $event as HtmlInputEvent)"
             />
@@ -158,27 +178,43 @@ function handleInput(name: string, e: HtmlInputEvent) {
 
 <style lang="scss" scoped>
 .layer-preview {
-  padding: 1rem;
+  @include user-select-none;
+  @include hide-scrollbar;
+  padding: 12px;
   width:100%;
   height: 100%;
 }
 
 .layer-template {
-  h2 {
-    font-size: 1rem;
-    font-weight: 600;
+  .transform {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 6px;
+    .keyframe-button {
+      color: $color-primary-dark;
+      height: 14px;
+      &.active {
+        color: #266dcd;
+      }
+    }
+    h2 {
+      margin-bottom: 6px;
+      font-size: 14px;
+      line-height: 14px;
+      font-weight: 600;
+    }
   }
 }
 
 .form-group {
   display: grid;
   grid-template-columns: repeat(2, auto);
-  row-gap: 1rem;
-  column-gap: 1.5rem;
+  column-gap: 12px;
   .form-item {
     label {
-      line-height: 2rem;
-      font-size: 0.875rem;
+      line-height: 24px;
+      font-size: 12px;
       font-weight: 500;
     }
 
@@ -193,21 +229,12 @@ function handleInput(name: string, e: HtmlInputEvent) {
   justify-content: space-between;
 
   label, a {
-    line-height: 2rem;
-    font-size: 0.875rem;
+    line-height: 24px;
+    font-size: 12px;
   }
 
   a {
     color: #ff0000;
-  }
-}
-
-.add-keyframe-button {
-  margin-top: 1rem;
-  padding: .5rem;
-
-  &:hover {
-    border-color: $blue;
   }
 }
 </style>
