@@ -1,4 +1,5 @@
 import type { ClipTiming, TimelineZoom, TrimClipOptions, TrimEdge } from "./types.ts";
+import { DEFAULT_FPS, normalizeFps, normalizeFrame } from "@/lib/time";
 
 export const DEFAULT_PIXELS_PER_SECOND = 200;
 export const MS = 1;
@@ -14,6 +15,10 @@ export function createTimelineZoom(pixelsPerSecond = DEFAULT_PIXELS_PER_SECOND):
 
 export function timeToPixels(timeMs: number, zoom: TimelineZoom): number {
     return (timeMs / SECOND) * zoom.pixelsPerSecond;
+}
+
+export function frameToPixels(frame: number, zoom: TimelineZoom, fps = DEFAULT_FPS): number {
+    return (normalizeFrame(frame) / normalizeFps(fps)) * zoom.pixelsPerSecond;
 }
 
 export function pixelsToTime(pixels: number, zoom: TimelineZoom): number {

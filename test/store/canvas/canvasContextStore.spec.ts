@@ -50,7 +50,7 @@ describe("canvas context store", () => {
         canvasItems.addCanvasItem(item);
         context.setup(canvas);
         await context.renderCanvas();
-        expect(renderTimestampMock).toHaveBeenCalledWith(canvas, context.context, 250, [item]);
+        expect(renderTimestampMock).toHaveBeenCalledWith(canvas, context.context, 267, [item]);
     });
     it("render watchers respond to time and item changes", async () => {
         const context = useCanvasContextStore();

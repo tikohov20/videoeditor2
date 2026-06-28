@@ -38,7 +38,8 @@ const canvasComponent = ref<InstanceType<typeof Canvas>>();
 const files = ref<IFile[]>([]);
 const cursor = ref('initial');
 
-const animation = createAnimation(30, (_increment) => {
+const animation = createAnimation(timeStore.fps, (_increment) => {
+  console.log('here');
   timeStore.setFrame(timeStore.frame + 1);
 })
 
@@ -51,7 +52,7 @@ async function handleUpload(file: File) {
 }
 
 function exportCanvasMP4() {
-  exportCanvas(canvasContextStore.canvas as HTMLCanvasElement, canvasItems.value, 0, 4000, 60, 3_500_000, layoutStore.canvasData.width, layoutStore.canvasData.height);
+  exportCanvas(canvasContextStore.canvas as HTMLCanvasElement, canvasItems.value, 0, 4000, timeStore.fps, 3_500_000, layoutStore.canvasData.width, layoutStore.canvasData.height);
 }
 
 function handleZoom(scale: Scale) {

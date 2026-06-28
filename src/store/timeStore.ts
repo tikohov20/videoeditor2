@@ -1,9 +1,16 @@
 import { defineStore } from "pinia";
 import { computed, ref } from "vue";
-import { createTimelineZoom, pixelsToTime, timeToPixels } from "@/lib/timeline";
+import { createTimelineZoom, frameToPixels, pixelsToTime } from "@/lib/timeline";
+import {
+    DEFAULT_FPS,
+    frameToTimeMs,
+    normalizeFrame,
+    normalizeFps,
+    snapTimeDeltaMsToFrame,
+    snapTimeMsToFrame,
+    timeMsToFrame,
+} from "@/lib/time";
 
-const MIN_FRAME  = 0;
-const MIN_TIMESTAMP_MS = 0;
 const MIN_TIMELINE_SCALING = 0.25;
 const MAX_TIMELINE_SCALING = 16;
 
@@ -15,23 +22,35 @@ export const useTimeStore = defineStore('timeStore', () => {
     const timeStamp = ref(0);
     const timelineScaling = ref(1);
     const frame = ref(0);
-    const fps = ref(30);
+    const fps = ref(DEFAULT_FPS);
     const timelineZoom = computed(() => {
         return createTimelineZoom(timelineScaling.value * 100);
     });
     function incrementTimeStamp(increment: number = 1) {
         setTimeStamp(timeStamp.value + increment);
     }
-    function setTimeStamp(timeMs: number = MIN_TIMESTAMP_MS) {
-        timeStamp.value = Math.max(MIN_TIMESTAMP_MS, timeMs);
-        frame.value = Math.floor(timeStamp.value / 1000 * fps.value);
+    function setTimeStamp(timeMs: number = 0) {
+        setFrame(timeMsToFrame(timeMs, fps.value));
     }
     function setTimeStampByPixels(pixels: number = 0) {
         setTimeStamp(pixelsToTime(pixels, timelineZoom.value));
     }
     function setFrame(frameNum: number = 0) {
-        frame.value = Math.max(MIN_FRAME, frameNum);
-        timeStamp.value = Math.floor(frame.value * 1000 / fps.value);
+        frame.value = normalizeFrame(frameNum);
+        timeStamp.value = frameToTimeMs(frame.value, fps.value);
+    }
+    function setFps(nextFps: number) {
+        fps.value = normalizeFps(nextFps);
+        setFrame(frame.value);
+    }
+    function snapTimeStamp(timeMs: number) {
+        return snapTimeMsToFrame(timeMs, fps.value);
+    }
+    function snapTimeDelta(timeMs: number) {
+        return snapTimeDeltaMsToFrame(timeMs, fps.value);
+    }
+    function $_hydrate() {
+        setTimeStamp(timeStamp.value);
     }
     function updateScaling(scale: Scale) {
         switch (scale) {
@@ -43,7 +62,7 @@ export const useTimeStore = defineStore('timeStore', () => {
         }
     }
     const timeStampToPixels = computed(() => {
-        return timeToPixels(timeStamp.value, timelineZoom.value);
+        return frameToPixels(frame.value, timelineZoom.value, fps.value);
     })
     return {
         timeStamp,
@@ -51,10 +70,15 @@ export const useTimeStore = defineStore('timeStore', () => {
         timelineZoom,
         timeStampToPixels,
         frame,
+        fps,
         incrementTimeStamp,
         setTimeStamp,
         setTimeStampByPixels,
         updateScaling,
         setFrame,
+        setFps,
+        snapTimeStamp,
+        snapTimeDelta,
+        $_hydrate,
     }
 })

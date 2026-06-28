@@ -78,4 +78,19 @@ describe("renderer", () => {
 
         expect(firstEditBoxDrawOrder).toBeGreaterThan(secondImageDrawOrder);
     });
+
+    it("normalizes decimal timestamps before resolving frames", async () => {
+        const context = createContext();
+        const item = createCanvasItem({ id: 1 });
+
+        await renderTimestamp(
+            { width: 100, height: 100 } as HTMLCanvasElement,
+            context,
+            33.8,
+            [item],
+            false,
+        );
+
+        expect(getFrameMock).toHaveBeenCalledWith(34, item);
+    });
 });

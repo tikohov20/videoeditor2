@@ -226,7 +226,7 @@ export const useCanvasUtilsStore = defineStore('canvasUtilsStore', () => {
         const timing = moveClip({
             startMs: canvasItem.start,
             durationMs: canvasItem.duration,
-        }, startMs);
+        }, timeStore.snapTimeStamp(startMs));
         canvasItem.preview.start = timing.startMs;
         canvasItem.preview.id = Math.random();
         canvasItem.start = timing.startMs;
@@ -242,7 +242,7 @@ export const useCanvasUtilsStore = defineStore('canvasUtilsStore', () => {
         const timing = trimClip({
             startMs: canvasItem.start,
             durationMs: canvasItem.duration,
-        }, edge, deltaMs);
+        }, edge, timeStore.snapTimeDelta(deltaMs));
 
         canvasItem.start = timing.startMs;
         canvasItem.duration = timing.durationMs;

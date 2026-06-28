@@ -112,4 +112,14 @@ describe("canvas items store", () => {
         expect(store.canvasItem(1)?.keyframes?.[500]).toBeUndefined();
         expect(store.canvasItem(1)?.keyframes?.[0]).toBeDefined();
     });
+
+    it("stores keyframes under frame-snapped integer timestamps", () => {
+        const store = useCanvasItemsStore();
+        store.addCanvasItem(createCanvasItem({ id: 1, x: 10, y: 20 }));
+
+        store.addOrRemoveKeyFrameToCanvasItem(1, 34.4);
+
+        expect(store.canvasItem(1)?.keyframes?.[34.4]).toBeUndefined();
+        expect(store.canvasItem(1)?.keyframes?.[33]).toMatchObject({ x: 10, y: 20 });
+    });
 });

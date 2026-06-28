@@ -96,9 +96,9 @@ function handleMouseDown(e: MouseEvent) {
     dragging.value = false;
     if(props.withSkalatone) {
       emit('drag', skalatoneOffset.value);
-      emit('dragEnd');
       skalatoneOffset.value = 0;
     }
+    emit('dragEnd');
     window.removeEventListener('mousemove', mousemove);
     window.removeEventListener('mouseup', mouseup);
   }

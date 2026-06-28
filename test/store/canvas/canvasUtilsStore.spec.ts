@@ -52,9 +52,9 @@ describe("canvas utils timeline actions", () => {
 
         canvasUtilsStore.resizeTrackItem(canvasItem.id, "start", 750);
 
-        expect(canvasItem.start).toBe(1_750);
-        expect(canvasItem.duration).toBe(3_250);
-        expect(canvasItem.preview.start).toBe(1_750);
+        expect(canvasItem.start).toBe(1_767);
+        expect(canvasItem.duration).toBe(3_233);
+        expect(canvasItem.preview.start).toBe(1_767);
     });
 
     it("trims timeline item ends by changing duration only", () => {

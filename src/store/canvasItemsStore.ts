@@ -3,7 +3,7 @@ import { CanvasItem, CanvasItemId } from "../types.ts";
 import { getTransformationMatrix } from "../lib/shared/helpers.ts";
 import { parse } from "@/lib/parsers";
 import { isNumber } from "mathjs";
-import { RenderItemTypes } from "@/lib/shared/types.ts";
+import { KeyFrames, RenderItemTypes } from "@/lib/shared/types.ts";
 import { useTimeStore } from "@/store/timeStore.ts";
 
 interface CanvasItemPropertyUpdate {
@@ -33,6 +33,15 @@ function updateCanvasItemMatrix(canvasItem: CanvasItem) {
     });
     canvasItem.scaleX = scaleX;
     canvasItem.scaleY = scaleY;
+}
+
+function normalizeKeyframes(keyframes: KeyFrames | null | undefined, snapTimeStamp: (timeMs: number) => number): KeyFrames | null | undefined {
+    if (!keyframes) return keyframes;
+
+    return Object.entries(keyframes).reduce<KeyFrames>((normalizedKeyframes, [time, keyframe]) => {
+        normalizedKeyframes[snapTimeStamp(Number(time))] = keyframe;
+        return normalizedKeyframes;
+    }, {});
 }
 
 export const useCanvasItemsStore = defineStore('canvasItems', {
@@ -82,6 +91,8 @@ export const useCanvasItemsStore = defineStore('canvasItems', {
     },
     actions: {
         addCanvasItem(canvasItem: CanvasItem) {
+            const timeStore = useTimeStore();
+            canvasItem.keyframes = normalizeKeyframes(canvasItem.keyframes, timeStore.snapTimeStamp);
             this.canvasItems.push(canvasItem);
         },
         removeCanvasItem(id: number) {
@@ -186,11 +197,13 @@ export const useCanvasItemsStore = defineStore('canvasItems', {
         addOrRemoveKeyFrameToCanvasItem(id: number, timeStamp: number) {
             const canvasItem = this.canvasItem(id);
             if(!canvasItem) return;
+            const timeStore = useTimeStore();
+            const keyframeTime = timeStore.snapTimeStamp(timeStamp);
             if (!canvasItem.keyframes) {
                 canvasItem.keyframes = {};
             }
-            if(!canvasItem.keyframes[timeStamp]) {
-                canvasItem.keyframes[timeStamp] = {
+            if(!canvasItem.keyframes[keyframeTime]) {
+                canvasItem.keyframes[keyframeTime] = {
                     x: canvasItem.x,
                     y: canvasItem.y,
                     width: canvasItem.width,
@@ -199,14 +212,20 @@ export const useCanvasItemsStore = defineStore('canvasItems', {
                     rotation: canvasItem.rotation
                 };
                 if(!canvasItem.keyframes[0]) {
-                    canvasItem.keyframes[0] = { ...canvasItem.keyframes[timeStamp] }
+                    canvasItem.keyframes[0] = { ...canvasItem.keyframes[keyframeTime] }
                 }
             } else {
-                delete canvasItem.keyframes[timeStamp];
+                delete canvasItem.keyframes[keyframeTime];
             }
             if(!Object.keys(canvasItem.keyframes).length) {
                 canvasItem.keyframes = null;
             }
+        },
+        $_hydrate() {
+            const timeStore = useTimeStore();
+            this.canvasItems.forEach((canvasItem) => {
+                canvasItem.keyframes = normalizeKeyframes(canvasItem.keyframes, timeStore.snapTimeStamp);
+            });
         }
     }
 })

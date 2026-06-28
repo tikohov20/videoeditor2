@@ -13,6 +13,7 @@ import {
     RenderItemVideo,
 } from "../shared/types.ts";
 import { isRenderItemVisible } from "../shared/helpers.ts";
+import { normalizeTimeMs } from "@/lib/time";
 
 export async function parse(file: File | string, canvasSize: CanvasSize): Promise<RenderItem> {
     if (file instanceof File) {
@@ -36,6 +37,8 @@ export async function parse(file: File | string, canvasSize: CanvasSize): Promis
 }
 
 export function getFrame(timeStamp: number, renderItem: RenderItem) {
+    timeStamp = normalizeTimeMs(timeStamp);
+
     const { itemType } = renderItem;
     if (!isRenderItemVisible(renderItem, timeStamp)) return null;
     switch(itemType) {

@@ -2418,7 +2418,8 @@
   "timeStore": {
     "timeStamp": 0,
     "timelineScaling": 1,
-    "frame": 0
+    "frame": 0,
+    "fps": 60
   },
   "filesStore": {
     "files": [

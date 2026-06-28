@@ -19,7 +19,6 @@ export function createAnimation(fps: number, callback: (increment: number) => vo
 
         now = newtime;
         elapsed = now - then;
-
         if (elapsed > fpsInterval) {
             then = now - (elapsed % fpsInterval);
             callback(fpsInterval);

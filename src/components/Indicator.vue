@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref } from "vue";
 import Draggable from "./Draggable.vue";
 
 const props = defineProps({
@@ -10,10 +10,16 @@ const props = defineProps({
 });
 
 const emit = defineEmits(['update:modelValue']);
+const dragging = ref(false);
+const draftOffset = ref(0);
+
+const displayedOffset = computed(() => {
+  return dragging.value ? draftOffset.value : props.modelValue;
+});
 
 const markerOffset = computed({
   get() {
-    return props.modelValue;
+    return displayedOffset.value;
   },
   set(value) {
     if (value >= 0) emit('update:modelValue', value);
@@ -23,17 +29,33 @@ const markerOffset = computed({
 
 const markerStyle = computed(() => {
   return {
-    transform: `translate3d(${props.modelValue}px, 0, 0)`
+    transform: `translate3d(${displayedOffset.value}px, 0, 0)`
   }
 });
 
+function handleDragStart() {
+  dragging.value = true;
+  draftOffset.value = props.modelValue;
+}
+
 function handleDrag(e: number) {
-  markerOffset.value += e;
+  draftOffset.value = Math.max(0, draftOffset.value + e);
+  markerOffset.value = draftOffset.value;
+}
+
+function handleDragEnd() {
+  dragging.value = false;
 }
 </script>
 
 <template>
-  <Draggable @drag="handleDrag" cursor="ew-resize" :cursor-on-drag="false">
+  <Draggable
+      @drag-start="handleDragStart"
+      @drag="handleDrag"
+      @drag-end="handleDragEnd"
+      cursor="ew-resize"
+      :cursor-on-drag="false"
+  >
     <div :style="markerStyle" class="indicator"></div>
   </Draggable>
 </template>

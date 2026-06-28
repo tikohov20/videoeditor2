@@ -4,6 +4,7 @@ import { drawItemEditBox } from "./utils.ts";
 import { handleKeyframes } from "../keyframes";
 import { getTransformationMatrix } from "../shared/helpers.ts";
 import { number } from "mathjs";
+import { normalizeTimeMs } from "@/lib/time";
 
 
 export async function renderTimestamp(
@@ -14,6 +15,7 @@ export async function renderTimestamp(
     drawTools = true,
     contextModifier?: (context: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D, renderItem: RenderItem) => void
 ) {
+    timeStamp = normalizeTimeMs(timeStamp);
 
     // @ts-ignore
     const { width, height } = canvas;

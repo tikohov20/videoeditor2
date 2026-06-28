@@ -2,6 +2,7 @@ import {RenderItems} from "../shared/types.ts";
 
 import { Muxer, ArrayBufferTarget } from "mp4-muxer";
 import { renderTimestamp } from "../renderer";
+import { frameToTimeMs, timeMsToFrame } from "@/lib/time";
 
 export async function exportCanvas(
     targetCanvas: HTMLCanvasElement,
@@ -23,7 +24,9 @@ export async function exportCanvas(
         throw new Error('Unexpected error during export');
     }
 
-    const frameNum = Math.floor((to - from) * fps * 0.001);
+    const fromFrame = timeMsToFrame(from, fps);
+    const toFrame = timeMsToFrame(to, fps);
+    const frameNum = Math.max(0, toFrame - fromFrame);
 
     const muxer = new Muxer({
         target: new ArrayBufferTarget(),
@@ -53,7 +56,7 @@ export async function exportCanvas(
     const scale = height / targetCanvas.height;
 
     for (let frameNumber = 0; frameNumber < frameNum; frameNumber++) {
-        await renderTimestamp(canvas, ctx, from + frameNumber * 1000 / fps, renderItems, false, (context, renderItem) => {
+        await renderTimestamp(canvas, ctx, frameToTimeMs(fromFrame + frameNumber, fps), renderItems, false, (context, renderItem) => {
             const matrix = renderItem.matrix.scale(scale);
             context.setTransform(matrix)
         })

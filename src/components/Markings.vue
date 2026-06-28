@@ -2,121 +2,82 @@
 import { computed } from "vue";
 import { useTimeStore } from "@/store/timeStore.ts";
 import { storeToRefs } from "pinia";
-import { createTimelineZoom, timeToPixels } from "@/lib/timeline";
+import { createRulerTicks, timeToPixels } from "@/lib/timeline";
 
-const props = defineProps({
-  end: {
-    type: Number,
-    required: true
-  },
-  mapper: {
-    type: Function,
-    default: (val:number) => {
-      if (val < 10) return `0${val}:00`;
-      return `${val}:00`
-    }
-  }
-});
+const props = defineProps<{
+  durationMs: number;
+}>();
 
 const timeStore = useTimeStore();
-const { timelineScaling } = storeToRefs(timeStore);
+const { fps, timelineZoom } = storeToRefs(timeStore);
 
-const scale = computed(() => {
-  return timelineScaling.value || 1;
-})
-
-const timelineZoom = computed(() => {
-  return createTimelineZoom(scale.value * 100);
-});
-
-const markerWidth = computed(() => {
-  return timeToPixels(1_000 / scale.value, timelineZoom.value);
-});
-
-const markerStyles = computed(() => {
+const markersStyle = computed(() => {
   return {
-    width: `${markerWidth.value}px`
-  }
+    width: `${timeToPixels(props.durationMs, timelineZoom.value)}px`
+  };
 });
-
-const markerDividerStyles = computed(() => {
-  return {
-    width: `${markerWidth.value / 10}px`
-  }
-});
-
-const mapper2 = (val:number) => {
-  return val / scale.value;
-
-  // if (val < 10) return `0${val / scale}:00`;
-  // return `${val}:00`
-}
 
 const markers = computed(() => {
-  return Array(Math.floor(props.end * scale.value )).fill({}).map((_value, index, _array) => {
-    return {
-      id: index,
-      text: mapper2(index)
-      // text: props.mapper(index)
+  return createRulerTicks({
+    durationMs: props.durationMs,
+    fps: fps.value,
+    zoom: timelineZoom.value,
+  }).map((marker) => ({
+    ...marker,
+    style: {
+      left: `${marker.leftPx}px`
     }
-  });
-})
+  }));
+});
 </script>
 
 <template>
-  <div class="markers">
-    <div :style="markerStyles" class="marker" v-for="marker in markers">
-      <div class="marker-timestamp">
-        <span>
-          {{ marker.text }}
-        </span>
-      </div>
-      <div class="marker-dividers">
-        <span v-for="index in 10" class="marker-divider" :class="{ central: index === 1, middle: index === 6 }" :style="markerDividerStyles" />
-      </div>
-    </div>
+  <div :style="markersStyle" class="markers">
+    <span
+      v-for="marker in markers"
+      :key="marker.id"
+      :style="marker.style"
+      class="marker"
+      :class="{ major: marker.major }"
+    >
+      <span v-if="marker.label" class="marker-label">
+        {{ marker.label }}
+      </span>
+    </span>
   </div>
 </template>
 
 <style lang="scss" scoped>
 .markers {
+  min-width: 100%;
   height: 100%;
-  display: flex;
+  position: relative;
+  flex-shrink: 0;
 
   .marker {
-    flex-shrink: 0;
-    flex-direction: column;
-    display: flex;
-    justify-content: space-between;
-  }
-
-  .marker-timestamp {
-    > span {
-      transform: translateX(-50%);
-      display: inline-block;
-    }
-  }
-
-  .marker-dividers {
-    display: flex;
-    height: 12px;
-    align-items: baseline;
-  }
-
-  .marker-divider {
-    border-left: 1px solid rgba(255, 255, 255, 0.62);
+    background: rgba(255, 255, 255, 0.42);
+    bottom: 0;
     display: block;
-    flex-shrink: 0;
-    flex-grow: 0;
     height: 6px;
+    position: absolute;
+    width: 1px;
 
-    &.central {
-      height: 12px;
+    &.major {
+      background: rgba(255, 255, 255, 0.72);
+      height: 14px;
     }
+  }
 
-    &.middle {
-      height: 10px;
-    }
+  .marker-label {
+    color: rgba(255, 255, 255, 0.86);
+    display: block;
+    font-size: 10px;
+    left: 0;
+    line-height: 1;
+    position: absolute;
+    top: -16px;
+    transform: translateX(-50%);
+    white-space: nowrap;
   }
 }
 </style>
