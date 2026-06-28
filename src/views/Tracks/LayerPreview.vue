@@ -50,7 +50,9 @@ const canvasItemLayout = computed(
     }
 );
 
-function handleInput(name: string, e: HtmlInputEvent) {
+function handleInput(name: string, e: Event) {
+  if (!(e.target instanceof HTMLInputElement)) return;
+
   const path = name.split('.');
 
   if (path.length > 1) {
@@ -95,7 +97,7 @@ function addOrRemoveKeyframe() {
               class="input"
               type="number"
               :value="canvasItemLayout.coordinates.x"
-              @input="handleInput('coordinates.x', $event as HtmlInputEvent)"
+              @input="handleInput('coordinates.x', $event)"
             />
           </div>
         </div>
@@ -109,7 +111,7 @@ function addOrRemoveKeyframe() {
               class="input"
               type="number"
               v-model="canvasItemLayout.coordinates.y"
-              @input="handleInput('coordinates.y', $event as HtmlInputEvent)"
+              @input="handleInput('coordinates.y', $event)"
             />
           </div>
         </div>
@@ -123,7 +125,7 @@ function addOrRemoveKeyframe() {
               class="input"
               type="number"
               v-model="canvasItemLayout.dimensions.width"
-              @input="handleInput('dimensions.width', $event as HtmlInputEvent)"
+              @input="handleInput('dimensions.width', $event)"
             />
           </div>
         </div>
@@ -137,7 +139,7 @@ function addOrRemoveKeyframe() {
               class="input"
               type="number"
               v-model="canvasItemLayout.dimensions.height"
-              @input="handleInput('dimensions.height', $event as HtmlInputEvent)"
+              @input="handleInput('dimensions.height', $event)"
             />
           </div>
         </div>
@@ -152,7 +154,7 @@ function addOrRemoveKeyframe() {
                 type="number"
                 step="0.1"
                 v-model="canvasItemLayout.rotation"
-                @input="handleInput('rotation', $event as HtmlInputEvent)"
+                @input="handleInput('rotation', $event)"
             />
           </div>
         </div>
@@ -167,7 +169,7 @@ function addOrRemoveKeyframe() {
                 type="number"
                 step="0.01"
                 v-model="canvasItemLayout.opacity"
-                @input="handleInput('opacity', $event as HtmlInputEvent)"
+                @input="handleInput('opacity', $event)"
             />
           </div>
         </div>

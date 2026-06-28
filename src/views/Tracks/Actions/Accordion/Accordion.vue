@@ -11,13 +11,12 @@ interface Props {
 
 const props = defineProps<Props>();
 const emit = defineEmits(['update:visible']);
-const accordion = ref<typeof AccordionComponent | null>(null);
 const accordionExpanded = ref(false);
 // const secondExpanded = ref(false);
 </script>
 
 <template>
-  <AccordionComponent v-model:expanded="accordionExpanded" ref="accordion" v-bind="$attrs">
+  <AccordionComponent v-model:expanded="accordionExpanded" v-bind="$attrs">
     <template #icons>
       <a class="accordion-heading-icon" @click="() => emit('update:visible', !props.visible)">
         <FontAwesomeIcon v-if="props.visible" :icon="faEyeSlash" />

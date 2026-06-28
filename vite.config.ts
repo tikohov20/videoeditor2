@@ -7,6 +7,36 @@ import { resolve } from 'path'
 // https://vitejs.dev/config/
 export default defineConfig({
     plugins: [vue()],
+    build: {
+        rolldownOptions: {
+            output: {
+                codeSplitting: {
+                    groups: [
+                        {
+                            name: "vue-vendor",
+                            test: /node_modules[\\/](vue|@vue|pinia)[\\/]/,
+                            priority: 4,
+                        },
+                        {
+                            name: "media-vendor",
+                            test: /node_modules[\\/](mp4box|mp4-muxer|omggif|canvas)[\\/]/,
+                            priority: 3,
+                        },
+                        {
+                            name: "math-vendor",
+                            test: /node_modules[\\/]mathjs[\\/]/,
+                            priority: 2,
+                        },
+                        {
+                            name: "icon-vendor",
+                            test: /node_modules[\\/]@fortawesome[\\/]/,
+                            priority: 1,
+                        },
+                    ],
+                },
+            },
+        },
+    },
     resolve: {
         alias: {
             '@': resolve(__dirname, './src'),
@@ -15,7 +45,7 @@ export default defineConfig({
     css: {
         preprocessorOptions: {
             scss: {
-                additionalData: `@import "@/assets/styles/variables.scss";@import "@/assets/styles/mixins.scss";`
+                additionalData: `@use "@/assets/styles/variables.scss" as *;@use "@/assets/styles/mixins.scss" as *;`
             }
         }
     },
