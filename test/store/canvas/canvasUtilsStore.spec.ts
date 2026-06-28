@@ -79,14 +79,14 @@ describe("canvas utils canvas selection", () => {
         installCanvasContextStub();
     });
 
-    it("selects the topmost visible item under the cursor", () => {
+    it("selects the first visible item under the cursor because it renders on top", () => {
         const canvasItemsStore = useCanvasItemsStore();
         const canvasUtilsStore = useCanvasUtilsStore();
-        const bottom = createCanvasItem({ id: 1, x: 0, y: 0, width: 100, height: 100 });
-        const top = createCanvasItem({ id: 2, x: 0, y: 0, width: 100, height: 100 });
+        const top = createCanvasItem({ id: 1, x: 0, y: 0, width: 100, height: 100 });
+        const bottom = createCanvasItem({ id: 2, x: 0, y: 0, width: 100, height: 100 });
 
-        canvasItemsStore.addCanvasItem(bottom);
         canvasItemsStore.addCanvasItem(top);
+        canvasItemsStore.addCanvasItem(bottom);
 
         const result = canvasUtilsStore.clickOnCanvas(50, 50);
 

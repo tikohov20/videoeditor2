@@ -180,7 +180,7 @@ function exportPinia() {
   .tracks {
     display: grid;
     width: 100%;
-    grid-template-columns: 400px auto;
+    grid-template-columns: 300px auto;
   }
 }
 .left-container {

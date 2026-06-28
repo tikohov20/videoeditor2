@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, Ref, ref, toRefs } from "vue";
-import { storeToRefs } from "pinia";
 
 import { useLayoutStore } from "@/store/layout/layoutStore.ts";
 import { useTimeStore } from "@/store/timeStore.ts";
@@ -25,7 +24,6 @@ const emit = defineEmits(['moveTrackItem', 'resizeTrackItem']);
 
 const layoutStore = useLayoutStore();
 const timeStore = useTimeStore();
-const { timeStamp } = storeToRefs(timeStore);
 
 const offset = ref(0);
 

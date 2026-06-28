@@ -69,9 +69,9 @@ export const useCanvasUtilsStore = defineStore('canvasUtilsStore', () => {
     }
 
     function findItemAtCoordinates(x: number, y: number, timeStamp = 0) {
-        // last element of array is on the top of the canvas
+        // first element of array is on top of the canvas
         let x1, y1 = 0;
-        for (let i = canvasItems.value.length - 1; i >= 0; i--) {
+        for (let i = 0; i < canvasItems.value.length; i++) {
             const item: CanvasItem = canvasItems.value[i];
             const localItem = { ...item };
             if (!item.isVisible) continue;

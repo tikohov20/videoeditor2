@@ -19,6 +19,7 @@ export async function createGifBitMapArrayFromGifReader(gifInfo: GifReader):Prom
     const canvas = new OffscreenCanvas(gifInfo.width, gifInfo.height);
     const ctx = canvas.getContext("2d", {
         desynchronized: true,
+        willReadFrequently: true,
     });
     if (!ctx)
         throw new Error("Couldnt get context from offscreen canvas");
@@ -39,6 +40,7 @@ export async function urlFromImageData(imageData: ImageData) {
     const canvas = getOffscreenCanvas(imageData.width, imageData.height);
     const ctx = canvas.getContext("2d", {
         desynchronized: true,
+        willReadFrequently: true,
     });
     if (!ctx || !ctx.putImageData)
     {
