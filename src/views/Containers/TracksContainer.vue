@@ -2,18 +2,10 @@
 import { storeToRefs } from "pinia";
 
 import { useCanvasItemsStore } from "@/store/canvasItemsStore.ts";
-import { watch, computed } from 'vue';
 import Actions from "@/views/Tracks/Actions/Actions.vue";
-import {use_track_store} from "@/store/track_store.ts";
 
 const canvasItemsStore = useCanvasItemsStore();
-const tracks_store = use_track_store();
 const { canvasItems } = storeToRefs(canvasItemsStore);
-const { tracks } = storeToRefs(tracks_store);
-const _tracks = computed(() => Array.from(tracks.value.values()));
-watch(_tracks, () => {
-  console.log(_tracks.value);
-})
 </script>
 
 <template>

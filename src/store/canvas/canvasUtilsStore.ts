@@ -8,8 +8,8 @@ import { useSettingsStore } from "@/store/settingsStore.ts";
 import { useTimeStore } from "@/store/timeStore.ts";
 import { handleKeyframes } from "@/lib/keyframes";
 import { useCanvasContextStore } from "@/store/canvas/canvasContextStore.ts";
-import { moveClip, trimClip } from "@/core/timeline";
-import type { TrimEdge } from "@/core/timeline";
+import { moveClip, trimClip } from "@/lib/timeline";
+import type { TrimEdge } from "@/lib/timeline";
 
 //TODO don't like the name...
 export const useCanvasUtilsStore = defineStore('canvasUtilsStore', () => {
@@ -204,27 +204,13 @@ export const useCanvasUtilsStore = defineStore('canvasUtilsStore', () => {
                         break;
                 }
 
-                if (!canvasItem.keyframes) {
-                    canvasItemsStore.updateCanvasItemProperties(canvasItem.id, {
-                        coordinates,
-                        dimensions,
-                        rotation: canvasItem.rotation,
-                        opacity: canvasItem.opacity
-                    });
-                }
-
-                if (canvasItem.keyframes) {
-                    //TODO move to store :333 no direct update canvasItem... FUCK IM DUMB
-                    if (canvasItem.keyframes[timeStamp.value]) {
-                        canvasItem.keyframes[timeStamp.value].x = coordinates.x
-                        canvasItem.keyframes[timeStamp.value].y = coordinates.y
-                        canvasItem.keyframes[timeStamp.value].width = dimensions.width
-                        canvasItem.keyframes[timeStamp.value].height = dimensions.height
-                    }
-                }
-                return;
+                return void canvasItemsStore.updateCanvasItemProperties(canvasItem.id, {
+                    coordinates,
+                    dimensions,
+                    rotation: canvasItem.rotation,
+                    opacity: canvasItem.opacity
+                });
             }
-
             let x = initialX + offsetX - initialMouseX;
             let y = initialY + offsetY - initialMouseY;
 

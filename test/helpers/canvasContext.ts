@@ -61,11 +61,9 @@ function createTestDOMMatrix(init: MatrixInit = {}): TestDOMMatrixInstance {
 
 class TestCanvasRenderingContext2D {
     private matrix = createTestDOMMatrix();
-
     resetTransform = vi.fn(() => {
         this.matrix = createTestDOMMatrix();
     });
-
     translate = vi.fn((x: number, y: number) => {
         this.matrix = createTestDOMMatrix({
             a: this.matrix.a,
@@ -76,27 +74,32 @@ class TestCanvasRenderingContext2D {
             f: this.matrix.f + y,
         });
     });
-
     rotate = vi.fn();
-
     scale = vi.fn((scaleX: number, scaleY: number) => {
         this.matrix = this.matrix.scale(scaleX, scaleY);
     });
-
     getTransform = vi.fn(() => this.matrix);
 }
 
+class TestOffscreenCanvas {
+    getContext() {}
+}
 export function installDOMMatrixStub() {
     vi.stubGlobal("DOMMatrix", TestDOMMatrix);
     vi.stubGlobal("CanvasRenderingContext2D", TestCanvasRenderingContext2D);
     vi.stubGlobal("OffscreenCanvasRenderingContext2D", TestCanvasRenderingContext2D);
+    vi.stubGlobal("OffscreenCanvas", TestOffscreenCanvas);
 }
 
 export function createCanvasContextStub() {
     return new TestCanvasRenderingContext2D() as unknown as CanvasRenderingContext2D;
 }
+export function createOffscreenCanvasContextStub() {
+    return new TestCanvasRenderingContext2D() as unknown as OffscreenCanvasRenderingContext2D;
+}
 
 export function installCanvasContextStub() {
     installDOMMatrixStub();
-    return vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(createCanvasContextStub());
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(createCanvasContextStub());
+    vi.spyOn(OffscreenCanvas.prototype, "getContext").mockReturnValue(createOffscreenCanvasContextStub());
 }

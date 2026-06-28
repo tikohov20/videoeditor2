@@ -3,7 +3,7 @@ import TrackAccordion from "@/views/Tracks/Actions/Accordion/Accordion.vue";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
 import { faTrashCan } from "@fortawesome/free-solid-svg-icons";
 import { CanvasItem } from "@/types.ts";
-import Transform from "@/views/Tracks/Actions/Transform/Transform.vue";
+
 interface Props {
   visible: boolean
   track: CanvasItem

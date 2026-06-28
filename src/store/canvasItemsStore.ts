@@ -1,9 +1,10 @@
-import { defineStore } from "pinia";
+import { defineStore, storeToRefs } from "pinia";
 import { CanvasItem, CanvasItemId } from "../types.ts";
 import { getTransformationMatrix } from "../lib/shared/helpers.ts";
-import { parse } from "../lib/parsers";
+import { parse } from "@/lib/parsers";
 import { isNumber } from "mathjs";
 import { RenderItemTypes } from "@/lib/shared/types.ts";
+import { useTimeStore } from "@/store/timeStore.ts";
 
 interface CanvasItemPropertyUpdate {
     coordinates?: { x: number, y: number },
@@ -114,8 +115,10 @@ export const useCanvasItemsStore = defineStore('canvasItems', {
         updateCanvasItemProperties(
             id: number,
             properties: CanvasItemPropertyUpdate) {
-            let canvasItem = null;
 
+            const timeStore = useTimeStore();
+            const { timeStamp } = storeToRefs(timeStore);
+            let canvasItem = null;
             if (properties.coordinates) {
                 canvasItem = this.moveCanvasItem(id, properties.coordinates.x, properties.coordinates.y);
             } else {
@@ -135,6 +138,13 @@ export const useCanvasItemsStore = defineStore('canvasItems', {
 
             if (isNumber(properties.opacity)) {
                 canvasItem.opacity = properties.opacity;
+            }
+
+            if (canvasItem.keyframes?.[timeStamp.value]) {
+                canvasItem.keyframes[timeStamp.value].x = properties.coordinates.x
+                canvasItem.keyframes[timeStamp.value].y = properties.coordinates.y
+                canvasItem.keyframes[timeStamp.value].width = properties.dimensions.width
+                canvasItem.keyframes[timeStamp.value].height = properties.dimensions.height
             }
 
             updateCanvasItemMatrix(canvasItem);

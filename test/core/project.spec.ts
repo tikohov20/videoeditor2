@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { addLayer, createLayer, createProject, selectLayer } from "../../src/core/project";
+import { addLayer, createLayer, createProject, selectLayer } from "@/lib/project";
 
 describe("project model", () => {
     it("creates a project with MVP canvas defaults", () => {

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 
 import { computed } from "vue";
-import { createTimelineZoom, timeToPixels } from "@/core/timeline";
+import { createTimelineZoom, timeToPixels } from "@/lib/timeline";
 import { KeyFrame } from "@/lib/shared/types.ts";
 import { useTimeStore } from "@/store/timeStore.ts";
 

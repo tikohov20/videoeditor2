@@ -1,4 +1,4 @@
-import type { ClipTiming, TimelineZoom, TrimClipOptions, TrimEdge } from "./types";
+import type { ClipTiming, TimelineZoom, TrimClipOptions, TrimEdge } from "./types.ts";
 
 export const DEFAULT_PIXELS_PER_SECOND = 200;
 export const MS = 1;

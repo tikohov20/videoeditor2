@@ -1,4 +1,5 @@
-import type { CreateLayerInput, CreateProjectInput, EditorProject, Layer } from "./types";
+import { createId } from "@/lib/util";
+import type { CreateLayerInput, CreateProjectInput, EditorProject, Layer } from "./types.ts";
 
 const DEFAULT_CANVAS = {
     width: 1280,
@@ -70,8 +71,4 @@ export function selectLayer(project: EditorProject, layerId: string | null): Edi
         ...project,
         selectedLayerId: exists ? layerId : project.selectedLayerId,
     };
-}
-
-function createId(prefix: string) {
-    return `${prefix}-${crypto.randomUUID()}`;
 }

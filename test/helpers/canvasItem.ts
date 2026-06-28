@@ -1,6 +1,6 @@
-import { RenderItemTypes } from "../../src/lib/shared/types";
-import type { CanvasItem } from "../../src/types";
-import { TestDOMMatrix } from "./canvasContext";
+import {RenderItemTypes} from "../../src/lib/shared/types";
+import type {CanvasItem} from "../../src/types";
+import {TestDOMMatrix} from "./canvasContext";
 
 interface CanvasItemOverrides extends Omit<Partial<CanvasItem>, "preview"> {
     preview?: Partial<CanvasItem["preview"]>;
@@ -15,8 +15,7 @@ export function createCanvasItem(overrides: CanvasItemOverrides = {}): CanvasIte
     const id = overrides.id ?? 1;
     const width = overrides.width ?? 100;
     const height = overrides.height ?? 50;
-
-    const canvasItem: CanvasItem = {
+    return {
         id,
         name: "Layer",
         itemType: RenderItemTypes.IMAGE,
@@ -49,6 +48,4 @@ export function createCanvasItem(overrides: CanvasItemOverrides = {}): CanvasIte
         keyframes: null,
         ...itemOverrides,
     };
-
-    return canvasItem;
 }

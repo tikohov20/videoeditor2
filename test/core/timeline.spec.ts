@@ -6,7 +6,7 @@ import {
     timeToPixels,
     trimClip,
     SECOND,
-} from "../../src/core/timeline";
+} from "@/lib/timeline";
 
 describe("timeline", () => {
     it("converts milliseconds to pixels using pixels per second", () => {

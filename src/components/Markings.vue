@@ -2,7 +2,7 @@
 import { computed } from "vue";
 import { useTimeStore } from "@/store/timeStore.ts";
 import { storeToRefs } from "pinia";
-import { createTimelineZoom, timeToPixels } from "@/core/timeline";
+import { createTimelineZoom, timeToPixels } from "@/lib/timeline";
 
 const props = defineProps({
   end: {

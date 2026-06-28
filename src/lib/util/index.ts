@@ -1,3 +1,3 @@
-export function create_id(prefix: string) {
+export function createId(prefix: string) {
     return `${prefix}-${crypto.randomUUID()}`;
 }

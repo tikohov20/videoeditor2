@@ -1,20 +1,11 @@
 import { createApp } from 'vue'
-import { createPinia } from 'pinia'
+import pinia from './store';
 import './style.scss'
 import App from './App.vue'
-import env from "./environment";
-// import state from "../test/states/state-3.json"
-const pinia = createPinia();
+import env from './environment';
 
-// pinia.state.value = state;
-pinia.use((context) => {
-    context.options.actions.$_hydrate && context.options.actions.$_hydrate()
-});
-
-const app = createApp(App)
-
+const app = createApp(App);
 app.use(pinia).mount('#app');
-
 app.config.errorHandler = (err) => {
     throw err;
 }

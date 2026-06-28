@@ -1,19 +1,25 @@
 <script setup lang="ts">
 import { computed, toRefs } from "vue";
+import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
+import { faClock } from "@fortawesome/free-regular-svg-icons";
 import { CanvasItem } from "@/types.ts";
 import { useKeyFramesStore } from "@/store/canvas/keyFramesStore.js";
+import { useCanvasItemsStore } from "@/store/canvasItemsStore.ts";
+import { useTimeStore } from "@/store/timeStore.ts";
 
 interface Props {
   canvasItem: CanvasItem | null
 }
 
 const keyFramesStore = useKeyFramesStore();
-
+const canvasItemsStore = useCanvasItemsStore();
+const timeStore = useTimeStore();
 const props = defineProps<Props>();
 const emits = defineEmits(['input']);
 const { canvasItem } = toRefs(props);
 
 const isDisabled = computed(() => {
+  return false;
   return !!keyFramesStore.getKeyFrames(canvasItem.value?.id);
 });
 
@@ -59,17 +65,25 @@ function handleInput(name: string, e: HtmlInputEvent) {
     [path[0]]: Number(e.target.value)
   }
 }
+function addOrRemoveKeyframe() {
+  if (!canvasItem.value) return;
+
+  canvasItemsStore.addOrRemoveKeyFrameToCanvasItem(canvasItem.value.id, timeStore.timeStamp)
+}
 </script>
 
 <template>
   <div class="layer-preview">
     <div class="layer-template" v-if="canvasItem">
-      <h2>Layout</h2>
+      <h2>Transform</h2>
       <div class="form-group">
         <div class="form-item">
           <label>
             Position X
           </label>
+          <a class="icon" @click="addOrRemoveKeyframe">
+            <FontAwesomeIcon :icon="faClock" />
+          </a>
           <div>
             <input
                 :disabled="isDisabled"
@@ -131,7 +145,8 @@ function handleInput(name: string, e: HtmlInputEvent) {
             <input
                 :disabled="isDisabled"
                 class="input"
-                type="text"
+                type="number"
+                step="0.1"
                 v-model="canvasItemLayout.rotation"
                 @input="handleInput('rotation', $event as HtmlInputEvent)"
             />
@@ -145,7 +160,8 @@ function handleInput(name: string, e: HtmlInputEvent) {
             <input
                 :disabled="isDisabled"
                 class="input"
-                type="text"
+                type="number"
+                step="0.01"
                 v-model="canvasItemLayout.opacity"
                 @input="handleInput('opacity', $event as HtmlInputEvent)"
             />
@@ -158,14 +174,15 @@ function handleInput(name: string, e: HtmlInputEvent) {
 
 <style lang="scss" scoped>
 .layer-preview {
-  padding: 16px;
+  padding: 12px;
   width:100%;
   height: 100%;
 }
 
 .layer-template {
   h2 {
-    font-size: 16px;
+    margin-bottom: 6px;
+    font-size: 14px;
     font-weight: 600;
   }
 }
@@ -173,12 +190,11 @@ function handleInput(name: string, e: HtmlInputEvent) {
 .form-group {
   display: grid;
   grid-template-columns: repeat(2, auto);
-  row-gap: 16px;
-  column-gap: 24px;
+  column-gap: 12px;
   .form-item {
     label {
-      line-height: 32px;
-      font-size: 14px;
+      line-height: 24px;
+      font-size: 12px;
       font-weight: 500;
     }
 
@@ -193,8 +209,8 @@ function handleInput(name: string, e: HtmlInputEvent) {
   justify-content: space-between;
 
   label, a {
-    line-height: 32px;
-    font-size: 14px;
+    line-height: 24px;
+    font-size: 12px;
   }
 
   a {

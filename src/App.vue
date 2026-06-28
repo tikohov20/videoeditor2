@@ -2,10 +2,10 @@
 import './lib/keyframes/index.ts';
 import { onMounted, ref } from "vue";
 import { storeToRefs } from "pinia";
-
 import { parse } from "./lib/parsers";
+import pinia from "./store/index.ts";
 import { useCanvasItemsStore } from "./store/canvasItemsStore.ts";
-import { use_track_store } from "@/store/track_store.ts";
+import { useTrackStore } from "@/store/trackStore.js";
 import { exportCanvas } from "./lib/export";
 import { useActionHistoryStore } from "./store/actionHistoryStore.ts";
 import { useCanvasContextStore } from "./store/canvas/canvasContextStore.ts";
@@ -30,7 +30,7 @@ const canvasItemsStore = useCanvasItemsStore();
 const filesStore = useFilesStore();
 const layoutStore = useLayoutStore();
 const timeStore = useTimeStore();
-const track_store = use_track_store();
+const trackStore = useTrackStore();
 const { canvasItems } = storeToRefs(canvasItemsStore);
 const { magnetise, canvasContainerWidth, canvasContainerHeight } = storeToRefs(settingsStore);
 
@@ -38,8 +38,9 @@ const canvasComponent = ref<InstanceType<typeof Canvas>>();
 const files = ref<IFile[]>([]);
 const cursor = ref('initial');
 
-const animation = createAnimation(60, (increment) => {
-  timeStore.timeStamp += increment;
+const animation = createAnimation(30, (_increment) => {
+  timeStore.setFrame(timeStore.frame + 1);
+  // timeStore.timeStamp += _increment;
 })
 
 onMounted(() => {
@@ -69,11 +70,20 @@ function handlePlay() {
 let isPreviousMetaOrCtrl = false;
 window.addEventListener('keydown', function(ev: KeyboardEvent) {
   isPreviousMetaOrCtrl = ev.metaKey || ev.ctrlKey;
-
-  if(isPreviousMetaOrCtrl && ev.code === "KeyZ") {
+  if (ev.code === 'ArrowRight')
+  {
+    ev.preventDefault();
+    return void timeStore.setFrame(timeStore.frame + 1);
+  }
+  if (ev.code === 'ArrowLeft')
+  {
+    ev.preventDefault();
+    return void timeStore.setFrame(timeStore.frame - 1);
+  }
+  if (isPreviousMetaOrCtrl && ev.code === 'KeyZ') {
     if (ev.target instanceof HTMLBodyElement){
       ev.preventDefault();
-      actionHistoryStore.moveBack();
+      return void actionHistoryStore.moveBack();
     }
   }
 });
@@ -84,9 +94,14 @@ async function handleAddFileToCanvas(parsedFile: ParsedFile) {
 
   const canvasItem = await parse(parsedFile.file, { width: canvasWidth, height: canvasHeight });
   canvasItemsStore.addCanvasItem(canvasItem);
-  const id = track_store.create_track({});
-  track_store.add_item_to_track(id, canvasItem);
+  const id = trackStore.createTrack({});
+  trackStore.addItemToTrack(id, canvasItem);
+  console.log(trackStore);
   actionHistoryStore.saveCanvasItemAdd(canvasItem);
+}
+
+function exportPinia() {
+  pinia.$_export();
 }
 
 </script>
@@ -126,6 +141,7 @@ async function handleAddFileToCanvas(parsedFile: ParsedFile) {
         <Upload @upload="handleUpload" v-model="files" :allowed-types="['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'video/mp4', 'video/quicktime']"/>
         <button @click="exportCanvasMP4">Download</button>
         <button @click="actionHistoryStore.moveBack">Back</button>
+        <button @click="exportPinia">Export state</button>
       </div>
     </div>
   </div>
@@ -165,6 +181,6 @@ async function handleAddFileToCanvas(parsedFile: ParsedFile) {
   }
 }
 .left-container {
-  width: 400px;
+  width: 300px;
 }
 </style>

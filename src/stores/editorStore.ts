@@ -1,7 +1,7 @@
 import { computed, ref } from "vue";
 import { defineStore } from "pinia";
-import { addLayer, createLayer, createProject, selectLayer } from "@/core/project";
-import type { CreateLayerInput } from "@/core/project";
+import { addLayer, createLayer, createProject, selectLayer } from "@/lib/project";
+import type { CreateLayerInput } from "@/lib/project";
 
 export const useEditorStore = defineStore("editor", () => {
     const project = ref(createProject());

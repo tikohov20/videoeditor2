@@ -4,7 +4,7 @@ import { storeToRefs } from "pinia";
 
 import { useLayoutStore } from "@/store/layout/layoutStore.ts";
 import { useTimeStore } from "@/store/timeStore.ts";
-import { createTimelineZoom, pixelsToTime, timeToPixels } from "@/core/timeline";
+import { createTimelineZoom, pixelsToTime, timeToPixels } from "@/lib/timeline";
 
 import { CanvasItem, TrackItem } from "@/types.ts";
 import { ResizeDirection } from "./MediaTracksTypes.ts";
@@ -83,7 +83,7 @@ function resize(e: number) {
 }
 
 function handleKeyframeClick(time: number) {
-  timeStamp.value = time;
+  timeStore.setTimeStamp(time);
 }
 </script>
 

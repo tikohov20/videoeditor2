@@ -5,14 +5,12 @@ import { RenderItem } from "./types.ts";
 export async function createImageBitMapFromHtmlImg(img :HTMLImageElement): Promise<ImageBitmap> {
     const canvas = getOffscreenCanvas(img.width, img.height);
     const ctx = canvas.getContext("2d", {
-        desynchronized: true
+        desynchronized: true,
     });
-
-    if (!ctx) throw "Error";
-
+    if (!ctx)
+        throw new Error("Couldnt get context from offscreen canvas");
     ctx.drawImage(img, 0, 0);
     const imageData = ctx.getImageData(0, 0, img.width, img.height);
-
     return await window.createImageBitmap(imageData);
 }
 
@@ -21,22 +19,18 @@ export async function createGifBitMapArrayFromGifReader(gifInfo: GifReader):Prom
     const canvas = new OffscreenCanvas(gifInfo.width, gifInfo.height);
     const ctx = canvas.getContext("2d", {
         desynchronized: true,
-        willReadFrequently: true
     });
-    if (!ctx) throw "Error";
-
+    if (!ctx)
+        throw new Error("Couldnt get context from offscreen canvas");
     return await Promise.all(
         new Array(gifInfo.numFrames()).fill(0).map(async (_, k) => {
             // @ts-ignore
             const frameInfo = gifInfo.frameInfo(k);
             const image = new ImageData(gifInfo.width, gifInfo.height);
-
             gifInfo.decodeAndBlitFrameRGBA(k, image.data);
-
-            const initialBitMap = await window.createImageBitmap(image);
-
+            const initialBitMap = await createImageBitmap(image);
             ctx.drawImage(initialBitMap, 0, 0, gifInfo.width, gifInfo.height);
-            return await window.createImageBitmap(ctx.getImageData(0, 0, gifInfo.width, gifInfo.height));
+            return await createImageBitmap(ctx.getImageData(0, 0, gifInfo.width, gifInfo.height));
         })
     );
 }
@@ -45,19 +39,17 @@ export async function urlFromImageData(imageData: ImageData) {
     const canvas = getOffscreenCanvas(imageData.width, imageData.height);
     const ctx = canvas.getContext("2d", {
         desynchronized: true,
-        willReadFrequently: true
     });
-    if (!ctx) throw "Error";
-
+    if (!ctx || !ctx.putImageData)
+    {
+        console.error('cant generate url ctx: ', ctx);
+        throw new Error('Cant generate url from ImageData');
+    }
     ctx.putImageData(imageData, 0, 0);
-
-    const blob = "convertToBlob" in canvas
-        ? await canvas.convertToBlob()
-        : await new Promise<Blob>((resolve, reject) => {
-            canvas.toBlob((value) => value ? resolve(value) : reject(new Error("Could not create blob from canvas")));
-        });
-
-    return URL.createObjectURL(blob);
+    return URL.createObjectURL(await canvas.convertToBlob());
+    // await new Promise<Blob>((resolve, reject) => {
+    //     canvas.toBlob((value) => value ? resolve(value) : reject(new Error("Could not create blob from canvas")));
+    // });
 }
 
 export function getFrameInfoArray(gifInfo: GifReader): Array<Frame> {
@@ -76,7 +68,7 @@ function buildTransformationContext() {
             desynchronized: true,
             willReadFrequently: true
         });
-        if (context instanceof OffscreenCanvasRenderingContext2D || context instanceof CanvasRenderingContext2D)
+        if (context instanceof OffscreenCanvasRenderingContext2D)
         {
             transformationContext = context;
             return transformationContext;
@@ -126,12 +118,9 @@ export function getArrayBufferFromFile(file: File): Promise<ArrayBuffer> {
     });
 }
 
-export function getOffscreenCanvas(width: number, height: number): OffscreenCanvas | HTMLCanvasElement {
-    if (window.OffscreenCanvas) {
-        return new OffscreenCanvas(width, height);
+export function getOffscreenCanvas(width: number, height: number): OffscreenCanvas {
+    if (!window.OffscreenCanvas) {
+        throw new Error('OffscreenCanvas is not supported');
     }
-    const canvasElement = document.createElement("canvas");
-    canvasElement.width = width;
-    canvasElement.height = height;
-    return canvasElement;
+    return new OffscreenCanvas(width, height);
 }

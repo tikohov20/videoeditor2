@@ -5,12 +5,12 @@ import { useTimeStore } from "../timeStore.ts";
 import { useCanvasItemsStore } from "../canvasItemsStore.ts";
 
 function createOffscreenCanvas(width: number, height: number) {
-    if (typeof window !== "undefined" && window.OffscreenCanvas) {
+    if (OffscreenCanvas) {
         return new OffscreenCanvas(width, height);
     }
-    if (typeof document !== "undefined") {
-        return document.createElement("canvas");
-    }
+    // if (typeof document !== "undefined") {
+    //     return document.createElement("canvas");
+    // }
     return null;
 }
 
@@ -32,7 +32,6 @@ export const useCanvasContextStore = defineStore('canvas/canvasContextStore', ()
         desynchronized: true,
         willReadFrequently: true
     }) ?? null);
-
     function setup(htmlCanvas: HTMLCanvasElement) {
         canvas.value = htmlCanvas;
         context.value = htmlCanvas.getContext("2d", {
