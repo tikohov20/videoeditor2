@@ -41,26 +41,20 @@ export const useCanvasContextStore = defineStore('canvas/canvasContextStore', ()
     }
 
     async function renderCanvas() {
-        if (!canvas.value || !context.value) return
-
-        if (allowRendering.value) {
-            await renderTimestamp(canvas.value, context.value, timeStore.timeStamp, canvasItemsStore.canvasItems);
-        }
+        if (!canvas.value || !context.value || !allowRendering.value) return
+        await renderTimestamp(canvas.value, context.value, timeStore.timeStamp, canvasItemsStore.canvasItems);
     }
 
     function initRenderWatchers() {
         watch(timeStamp, () => {
             renderCanvas();
         });
-
-
         watch(canvasItems, () => {
             renderCanvas();
-        },{
+        }, {
             deep: true
-        })
+        });
     }
-
     return {
         canvas,
         context,

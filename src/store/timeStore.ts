@@ -10,6 +10,7 @@ import {
     snapTimeMsToFrame,
     timeMsToFrame,
 } from "@/lib/time";
+import { useCanvasItemsStore } from "@/store/canvasItemsStore.ts";
 
 const MIN_TIMELINE_SCALING = 0.25;
 const MAX_TIMELINE_SCALING = 16;
@@ -19,6 +20,7 @@ export enum Scale {
     OUT = 'out'
 }
 export const useTimeStore = defineStore('timeStore', () => {
+    const canvasItemsStore = useCanvasItemsStore();
     const timeStamp = ref(0);
     const timelineScaling = ref(1);
     const frame = ref(0);
@@ -26,6 +28,11 @@ export const useTimeStore = defineStore('timeStore', () => {
     const timelineZoom = computed(() => {
         return createTimelineZoom(timelineScaling.value * 100);
     });
+    const durationMs = computed(() => {
+        const item =  canvasItemsStore.canvasItems
+            .toSorted((a, b) => b.start + b.duration - a.start - a.duration)?.[0];
+        return item ?  item.start + item.duration : 0;
+    })
     function incrementTimeStamp(increment: number = 1) {
         setTimeStamp(timeStamp.value + increment);
     }
@@ -79,6 +86,8 @@ export const useTimeStore = defineStore('timeStore', () => {
         setFps,
         snapTimeStamp,
         snapTimeDelta,
+        durationMs,
+
         $_hydrate,
     }
 })

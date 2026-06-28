@@ -111,8 +111,12 @@ export function getArrayBufferFromFile(file: File): Promise<ArrayBuffer> {
         const fr = new FileReader();
         fr.readAsArrayBuffer(file);
         fr.onload = async function() {
-            const arrayBuffer = fr.result as ArrayBufferLike;
-            resolve(arrayBuffer);
+            if (fr.result instanceof ArrayBuffer) {
+                resolve(fr.result);
+                return;
+            }
+
+            reject("Error parsing file")
         }
         fr.onerror = function() {
             reject("Error parsing file")

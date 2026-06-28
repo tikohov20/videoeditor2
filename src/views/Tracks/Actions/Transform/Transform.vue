@@ -22,7 +22,9 @@ const disabled = computed(() => {
   return !track.keyframes[timeStore.timeStamp];
 })
 
-function handleInput(e: HtmlInputEvent, key: keyof typeof track) {
+function handleInput(e: Event, key: keyof typeof track) {
+  if (!(e.target instanceof HTMLInputElement)) return;
+
   let value;
   try {
     value = number(e.target.value);
@@ -84,31 +86,31 @@ function addOrRemoveKeyframe() {
       </a>
       <div>
         <label>Position X</label>
-        <input class="input" :disabled="disabled" :value="track.x" @input="e => handleInput(e as HtmlInputEvent, 'x')" type="text" />
+        <input class="input" :disabled="disabled" :value="track.x" @input="e => handleInput(e, 'x')" type="text" />
       </div>
       <div>
         <label>Position Y</label>
-        <input class="input" :disabled="disabled" :value="track.y" @input="e => handleInput(e as HtmlInputEvent, 'y')" type="text" />
+        <input class="input" :disabled="disabled" :value="track.y" @input="e => handleInput(e, 'y')" type="text" />
       </div>
       <div></div>
       <div>
         <label>Width</label>
-        <input class="input" :disabled="disabled" :value="track.width" @input="e => handleInput(e as HtmlInputEvent, 'width')" type="text" />
+        <input class="input" :disabled="disabled" :value="track.width" @input="e => handleInput(e, 'width')" type="text" />
       </div>
       <div>
         <label>Height</label>
-        <input class="input" :disabled="disabled" :value="track.height" @input="e => handleInput(e as HtmlInputEvent, 'height')" type="text" />
+        <input class="input" :disabled="disabled" :value="track.height" @input="e => handleInput(e, 'height')" type="text" />
       </div>
       <div></div>
       <div>
         <label>Rotation</label>
-        <input class="input" :disabled="disabled" :value="track.rotation" @input="e => handleInput(e as HtmlInputEvent, 'rotation')" type="text" />
+        <input class="input" :disabled="disabled" :value="track.rotation" @input="e => handleInput(e, 'rotation')" type="text" />
       </div>
       <div></div>
       <div></div>
       <div>
         <label>Opacity</label>
-        <input class="input" :disabled="disabled" :value="track.opacity" @input="e => handleInput(e as HtmlInputEvent, 'opacity')" type="text" />
+        <input class="input" :disabled="disabled" :value="track.opacity" @input="e => handleInput(e, 'opacity')" type="text" />
       </div>
     </div>
   </div>

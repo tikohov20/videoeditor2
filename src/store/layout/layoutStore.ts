@@ -14,7 +14,6 @@ export const useLayoutStore = defineStore('layoutStore', () => {
     const layerTrackHeight = ref<{ [key: number]: number }>({});
 
     const getLayerTrackHeight = (id: CanvasItemId): number => {
-        console.log(layerTrackHeight.value)
         return layerTrackHeight.value[id] ?? DEFAULT_LAYER_TRACK_HEIGHT;
     }
     const setLayerTrackHeight = (id: CanvasItemId, height: number) => {

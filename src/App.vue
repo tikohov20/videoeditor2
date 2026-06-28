@@ -34,12 +34,10 @@ const trackStore = useTrackStore();
 const { canvasItems } = storeToRefs(canvasItemsStore);
 const { magnetise, canvasContainerWidth, canvasContainerHeight } = storeToRefs(settingsStore);
 
-const canvasComponent = ref<InstanceType<typeof Canvas>>();
 const files = ref<IFile[]>([]);
 const cursor = ref('initial');
 
 const animation = createAnimation(timeStore.fps, (_increment) => {
-  console.log('here');
   timeStore.setFrame(timeStore.frame + 1);
 })
 
@@ -128,7 +126,7 @@ function exportPinia() {
           <Files @add-file-to-canvas="handleAddFileToCanvas" />
         </div>
         <div class="player-container" :style="{width: canvasContainerWidth + 'px', height: canvasContainerHeight + 'px'}">
-          <Canvas v-model:cursor="cursor" ref="canvasComponent" />
+          <Canvas v-model:cursor="cursor" />
         </div>
         <LayerPreviewContainer />
       </div>

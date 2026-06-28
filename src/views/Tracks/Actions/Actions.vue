@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { CanvasItems } from "@/types.ts";
-import { ref, toRefs, watch } from "vue";
-import { ResizeObserverEntry, useResizeObserver } from "@vueuse/core";
+import { nextTick, onBeforeUnmount, onMounted, ref, toRefs, watch } from "vue";
 import { useLayoutStore } from "@/store/layout/layoutStore.ts";
 import { number } from "mathjs";
 import Action from "@/views/Tracks/Actions/Action.vue";
@@ -15,25 +14,50 @@ interface Props {
 const props = defineProps<Props>();
 const { tracks } = toRefs(props);
 
-const tracksElement = ref<any[] | null>(null);
+const tracksElement = ref<HTMLElement[] | null>(null);
 
-let observers: Array<any> = [];
+const observers = new Map<number, ResizeObserver>();
 
-watch(tracks, () => {
+function stopObservers() {
   observers.forEach(observer => {
-    observer.stop();
+    observer.disconnect();
   });
+  observers.clear();
+}
+
+async function refreshObservers() {
+  stopObservers();
+  await nextTick();
+
+  if (typeof ResizeObserver === "undefined") return;
+
   // why is this?
   tracksElement.value?.forEach((element) => {
-    observers[element.attributes['data-track-id'].value] = useResizeObserver(element, (entries: ReadonlyArray<ResizeObserverEntry>) => {
+    const observer = new ResizeObserver((entries) => {
       const entry = entries[0];
-      // @ts-ignore
-      layoutStore.setLayerTrackHeight(number(entry.target.attributes['data-track-id'].value), entry.contentRect.height)
+      if (!(entry.target instanceof HTMLElement)) return;
+
+      layoutStore.setLayerTrackHeight(number(entry.target.dataset.trackId), entry.contentRect.height)
     });
+    const trackId = number(element.dataset.trackId);
+
+    observer.observe(element);
+    observers.set(trackId, observer);
   });
+}
+
+watch(tracks, () => {
+  void refreshObservers();
 }, {
-  deep: true
+  deep: true,
+  flush: "post",
 })
+
+onMounted(() => {
+  void refreshObservers();
+});
+
+onBeforeUnmount(stopObservers);
 </script>
 
 <template>

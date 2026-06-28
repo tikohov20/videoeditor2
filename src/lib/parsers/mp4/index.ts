@@ -1,10 +1,9 @@
-// @ts-ignore
-import mp4box from 'mp4box';
+import { createFile, DataStream, Endianness } from 'mp4box';
 
 type Mp4BoxArrayBuffer = ArrayBuffer & { fileStart: number };
 
 async function parseMp4File(file: File) {
-    const mp4BoxFile = mp4box.createFile();
+    const mp4BoxFile = createFile();
     let config = {};
     let totalSamples: any[] = [];
     let videoInfo: any = {}
@@ -112,7 +111,7 @@ function getTrackDescription(track: any, mp4BoxFile: any) {
     for (const entry of track.mdia.minf.stbl.stsd.entries) {
         const box = entry.avcC || entry.hvcC || entry.vpcC || entry.av1C;
         if (box) {
-            const stream = new mp4box.DataStream(undefined, 0, mp4box.DataStream.BIG_ENDIAN);
+            const stream = new DataStream(undefined, 0, Endianness.BIG_ENDIAN);
             box.write(stream);
             return new Uint8Array(stream.buffer, 8);  // Remove the box header.
         }
