@@ -10,7 +10,6 @@ import { exportCanvas } from "./lib/export";
 import { useActionHistoryStore } from "./store/actionHistoryStore.ts";
 import { useCanvasContextStore } from "./store/canvas/canvasContextStore.ts";
 import { ParsedFile, useFilesStore } from "./store/filesStore.ts";
-
 import Upload from "./components/Upload/Upload.vue";
 import TracksContainer from "./views/Containers/TracksContainer.vue";
 import TimeLineContainer from "./views/Containers/TimeLineContainer.vue";
@@ -33,10 +32,8 @@ const timeStore = useTimeStore();
 const trackStore = useTrackStore();
 const { canvasItems } = storeToRefs(canvasItemsStore);
 const { magnetise, canvasContainerWidth, canvasContainerHeight } = storeToRefs(settingsStore);
-
 const files = ref<IFile[]>([]);
 const cursor = ref('initial');
-
 const animation = createAnimation(timeStore.fps, (_increment) => {
   timeStore.setFrame(timeStore.frame + 1);
 })
@@ -50,7 +47,16 @@ async function handleUpload(file: File) {
 }
 
 function exportCanvasMP4() {
-  exportCanvas(canvasContextStore.canvas as HTMLCanvasElement, canvasItems.value, 0, 4000, timeStore.fps, 3_500_000, layoutStore.canvasData.width, layoutStore.canvasData.height);
+  exportCanvas(
+    canvasContextStore.canvas as HTMLCanvasElement,
+    canvasItems.value,
+    0,
+    4000,
+    timeStore.fps,
+    3_500_000,
+    layoutStore.canvasData.width,
+    layoutStore.canvasData.height
+  );
 }
 
 function handleZoom(scale: Scale) {
@@ -98,30 +104,24 @@ async function handleAddFileToCanvas(parsedFile: ParsedFile) {
   canvasItemsStore.addCanvasItem(canvasItem);
   const id = trackStore.createTrack({});
   trackStore.addItemToTrack(id, canvasItem);
-  console.log(trackStore);
   actionHistoryStore.saveCanvasItemAdd(canvasItem);
 }
 
 function exportPinia() {
   pinia.$_export();
 }
-
 </script>
 
 <template>
   <div :style="{cursor}">
     <div class="main-content">
       <div class="top-container">
-
         <div></div>
-
         <div class="player-hat">
           <label for="magnetise">Magnetise</label>
           <input id="magnetise" v-model="magnetise" type="checkbox"/>
         </div>
-
         <div></div>
-
         <div class="left-container">
           <Files @add-file-to-canvas="handleAddFileToCanvas" />
         </div>
@@ -131,9 +131,7 @@ function exportPinia() {
         <LayerPreviewContainer />
       </div>
       <div class="bottom-container">
-
         <CanvasActions @zoom="handleZoom" @play="handlePlay" />
-
         <div class="tracks">
           <TracksContainer />
           <TimeLineContainer />
@@ -159,7 +157,6 @@ function exportPinia() {
     width: 100%;
     display: grid;
     grid-template-columns: auto 1024px 300px;
-
     .player-hat {
       height: 48px;
       margin: 0 auto;
