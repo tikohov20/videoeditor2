@@ -8,7 +8,7 @@ import { markRaw, type Component } from 'vue';
 export interface InspectorSection {
   id: string;
   title: string;
-  /** Clip types this section applies to. */
+  /** Clip types this section applies to; `'*'` matches every type. */
   types: string[];
   /** Optional extra filter (e.g. only media clips that have audio). */
   when?: (clip: never, project: never) => boolean;
@@ -27,5 +27,5 @@ export function registerInspectorSection(s: InspectorSection) {
 }
 
 export function sectionsFor(type: string): readonly InspectorSection[] {
-  return sections.filter((s) => s.types.includes(type));
+  return sections.filter((s) => s.types.includes(type) || s.types.includes('*'));
 }

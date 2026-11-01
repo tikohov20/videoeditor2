@@ -1,53 +1,73 @@
-# VideoEditor
+# Video Editor
 
-Browser-first video editor built with Vue 3, TypeScript, Pinia, Canvas, WebCodecs, and Vite.
+A fast, local-first video editor that runs entirely in the browser. Import video, images, GIFs and
+audio, arrange them on a multi-track timeline, animate them with keyframes, and export an MP4 —
+nothing is uploaded anywhere.
 
-The current project is being prepared for an open-source MVP. It can import media, arrange layers on a canvas/timeline, edit basic transforms, add keyframes, preview playback, and export an MP4 in browsers with WebCodecs support.
+Built with Vue 3 + TypeScript, WebCodecs (via [mediabunny](https://mediabunny.dev)) and IndexedDB.
 
-## MVP Scope
+## Features
 
-- Import images, GIFs, and supported video files.
-- Place imported media on a 1024x576 canvas.
-- Move, resize, rotate, hide, rename, and reorder layers.
-- Edit layer timing on a timeline.
-- Add transform keyframes.
-- Preview playback in-browser.
-- Export a short MP4 render.
+- **Projects** — create, rename, duplicate, delete. Everything autosaves to the browser (IndexedDB),
+  including the imported media, so projects survive reloads and restarts.
+- **Media** — MP4 / MOV / WebM / MKV video, PNG / JPG / WebP / GIF images, MP3 / WAV / M4A / OGG audio.
+  Thumbnails, timeline filmstrips and audio waveforms are generated on import.
+- **Timeline** — multiple video and audio tracks, drag clips (also across tracks), trim edges,
+  split (`S`), ripple delete, duplicate, copy/paste, snapping to clip edges and the playhead,
+  zoom (`Ctrl/⌘ + wheel`), track hide / mute / lock.
+- **Canvas** — select, move, resize (corner = uniform, edge = stretch, `Shift` free, `Alt` from center),
+  rotate (`Shift` = 15° steps), alignment guides to canvas and other clips.
+- **Keyframes** — animate position, scale, rotation and opacity with easing; editing an animated
+  property automatically adds a keyframe at the playhead.
+- **Text and color layers** with font, size, weight, alignment, outline and background box.
+- **Playback** — frame-accurate preview with audio, A/V synced to the audio clock.
+- **Export** — MP4 (H.264/HEVC/VP9/AV1 + AAC/Opus, whatever the browser can encode) or WebM fallback,
+  at project or reduced resolution, with progress and cancel.
+- **Undo / redo** for every edit, keyboard shortcuts for everything (`?` shows them).
 
-Non-goals for the first public MVP:
+## Browser support
 
-- Cloud storage, accounts, collaboration, or server-side rendering.
-- Multi-project persistence.
-- Advanced audio editing.
-- Effects/plugin marketplace.
-- Cross-browser export parity where WebCodecs is unavailable.
+Requires WebCodecs: **Chrome / Edge 94+**, **Safari 17+**, **Firefox 130+**. Chrome/Edge give the
+best results (hardware decoding and the widest codec support). Which codecs can be imported or
+exported depends on the browser and OS; the app reports unsupported files clearly.
 
-## Development
+## Getting started
 
 ```bash
 npm install
-npm run dev
+npm run dev          # http://localhost:5173
 ```
 
-Useful checks:
+| Script | What it does |
+| --- | --- |
+| `npm run dev` | Dev server with hot reload |
+| `npm run build` | Type-check (`vue-tsc`) and production build into `dist/` |
+| `npm run preview` | Serve the production build |
+| `npm test` | Unit + editor tests in watch mode (Vitest) |
+| `npm run test:run` | Run all unit tests once |
+| `npm run typecheck` | Type-check only |
+| `npm run e2e` | End-to-end tests in Chromium (Playwright). First time: `npx playwright install chromium` |
 
-```bash
-npm test -- --run
-npm run build
+## Project structure
+
+```text
+src/
+  core/        Pure TypeScript domain logic: document model, commands, keyframes, timeline math,
+               geometry, scene building, history, migrations. No DOM, fully unit-tested.
+  storage/     IndexedDB persistence for projects, media blobs and cached previews.
+  engine/      Browser runtime: media decoding (video/GIF/image/audio), the canvas renderer,
+               audio preview, and the exporter.
+  editor/      Editor controller (state, undo transactions, autosave, playback clock) and shortcuts.
+  ui/          Vue components: projects home, editor layout, media panel, viewer, inspector, timeline.
+test/          Vitest tests for core, storage and the Editor.
+e2e/           Playwright end-to-end tests and small media fixtures.
+docs/          Architecture, extension guide, testing guide, roadmap.
 ```
 
-## Rewrite Direction
+## Documentation
 
-The rewrite should preserve the product idea, not the current internal architecture. The next version should split the editor into a pure project model, a deterministic render engine, media adapters, export adapters, and Vue UI shells.
-
-See [docs/MVP_REWRITE_PLAN.md](docs/MVP_REWRITE_PLAN.md) for the proposed release path.
-
-## Open Source Readiness
-
-Before the first public release:
-
-- Choose and add a license.
-- Add contribution guidelines.
-- Add browser support notes for WebCodecs and MP4 export.
-- Replace bundled/demo assets if their licensing is unclear.
-- Add end-to-end smoke tests for import, edit, playback, and export.
+- [Architecture](docs/ARCHITECTURE.md) — how the pieces fit together and why.
+- [Extending the editor](docs/EXTENDING.md) — recipes for new clip types, inspector sections,
+  shortcuts, file types, animatable properties and export formats.
+- [Testing](docs/TESTING.md) — test layers and how to run them.
+- [Roadmap](docs/ROADMAP.md) — known limitations and next steps.

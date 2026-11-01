@@ -60,8 +60,9 @@ const AudioSection = defineComponent({
   },
 });
 
+/** Any clip with a transform, except audio-only media. */
 const hasVisual = (clip: MediaClip, project: { assets: Record<string, { kind: string }> }) =>
-  project.assets[clip.assetId]?.kind !== 'audio';
+  'transform' in clip && (clip.type !== 'media' || project.assets[clip.assetId]?.kind !== 'audio');
 const hasAudio = (clip: MediaClip, project: { assets: Record<string, { kind: string; hasAudio?: boolean }> }) => {
   const a = project.assets[clip.assetId];
   return !!a && (a.kind === 'audio' || !!a.hasAudio);
@@ -69,5 +70,5 @@ const hasAudio = (clip: MediaClip, project: { assets: Record<string, { kind: str
 
 registerInspectorSection({ id: 'text', title: 'Text', types: ['text'], component: TextSection, order: 10 });
 registerInspectorSection({ id: 'solid', title: 'Color', types: ['solid'], component: SolidSection, order: 10 });
-registerInspectorSection({ id: 'transform', title: 'Transform', types: ['media', 'text', 'solid'], component: TransformSection, order: 20, when: hasVisual as never });
+registerInspectorSection({ id: 'transform', title: 'Transform', types: ['*'], component: TransformSection, order: 20, when: hasVisual as never });
 registerInspectorSection({ id: 'audio', title: 'Audio', types: ['media'], component: AudioSection, order: 30, when: hasAudio as never });
