@@ -13,10 +13,11 @@ import {
 } from '../../../core/timeline';
 import type { Clip, Id, Track } from '../../../core/types';
 import { formatKey } from '../../../editor/shortcuts';
+import { vFocus } from '../../components/vFocus';
 
 const editor = useEditor();
 const scroller = ref<HTMLElement | null>(null);
-const HEADER_W = 168;
+const HEADER_W = 184;
 const RULER_H = 28;
 const laneHeight = (t: Track) => (t.kind === 'audio' ? 48 : 60);
 
@@ -312,7 +313,7 @@ const totalLaneHeight = computed(() => tracks.value.reduce((s, t) => s + laneHei
               v-if="renamingTrack === t.id"
               class="input tname-input"
               :value="t.name"
-              autofocus
+              v-focus
               @blur="renameTrack(t, ($event.target as HTMLInputElement).value)"
               @keydown.enter="($event.target as HTMLInputElement).blur()"
             />
@@ -469,10 +470,10 @@ const totalLaneHeight = computed(() => tracks.value.reduce((s, t) => s + laneHei
   color: var(--accent);
 }
 .tbtns .del {
-  opacity: 0;
+  display: none;
 }
 .th:hover .del {
-  opacity: 1;
+  display: grid;
 }
 .add-tracks {
   display: flex;

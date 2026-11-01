@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { Clapperboard, Copy, MoreHorizontal, Pencil, Plus, Trash2, Upload } from '@lucide/vue';
 import Modal from '../components/Modal.vue';
+import { vFocus } from '../components/vFocus';
 import { repository } from '../repository';
 import { navigate } from '../router';
 import { setPendingImport } from '../pendingImport';
@@ -179,7 +180,7 @@ onBeforeUnmount(() => {
                   v-if="renaming === p.id"
                   v-model="renameText"
                   class="input"
-                  autofocus
+                  v-focus
                   @click.stop
                   @keydown.enter="($event.target as HTMLInputElement).blur()"
                   @keydown.esc="renaming = null"

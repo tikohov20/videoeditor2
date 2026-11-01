@@ -232,6 +232,7 @@ export class Editor {
   /** Render a small poster frame for the projects list. */
   async saveProjectThumbnail() {
     this.lastThumbAt = Date.now();
+    if (typeof OffscreenCanvas === 'undefined') return;
     try {
       const p = this.project.value;
       const dur = projectDuration(p);

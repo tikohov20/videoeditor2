@@ -57,9 +57,9 @@ export const DEFAULT_IMAGE_DURATION: TimeMs = 5000;
 export const DEFAULT_TEXT_DURATION: TimeMs = 3000;
 export const MIN_CLIP_DURATION: TimeMs = 100;
 
-/** Fit a `w`×`h` box inside the canvas (contain), centered. */
+/** Fit a `w`×`h` box inside the canvas (contain, scaling up or down), centered. */
 export function fitTransform(settings: ProjectSettings, w: number, h: number): Transform {
-  const scale = Math.min(settings.width / w, settings.height / h, 1) || 1;
+  const scale = Math.min(settings.width / w, settings.height / h) || 1;
   return {
     x: settings.width / 2,
     y: settings.height / 2,

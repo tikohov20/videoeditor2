@@ -5,6 +5,7 @@ import { useEditor } from './context';
 import { navigate } from '../router';
 import * as cmd from '../../core/commands';
 import { formatKey } from '../../editor/shortcuts';
+import { vFocus } from '../components/vFocus';
 
 const emit = defineEmits<{ export: []; shortcuts: [] }>();
 const editor = useEditor();
@@ -46,7 +47,7 @@ async function back() {
       v-if="editingName"
       v-model="nameText"
       class="input name-input"
-      autofocus
+      v-focus
       @blur="commitName"
       @keydown.enter="($event.target as HTMLInputElement).blur()"
       @keydown.esc="editingName = false"
