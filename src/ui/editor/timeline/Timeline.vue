@@ -1,13 +1,14 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import {
   AudioLines, Eye, EyeOff, Lock, Magnet, Maximize2, Plus, Scissors, Trash2, Unlock, Volume2, VolumeX, ZoomIn, ZoomOut, Film,
 } from '@lucide/vue';
 import { ASSET_DRAG_TYPE, useEditor } from '../context';
+import { dragExited, pointerDrag } from '../pointerDrag';
 import ClipView from './ClipView.vue';
 import TimeRuler from './TimeRuler.vue';
 import * as cmd from '../../../core/commands';
-import { clipsOnTrack, projectDuration } from '../../../core/project';
+import { clipsOnTrack, createMediaClip, projectDuration } from '../../../core/project';
 import {
   collectSnapTargets, pxToTime, snapRange, snapTime, snapToFrame, timeToPx, zoomToFit, MAX_ZOOM, MIN_ZOOM,
 } from '../../../core/timeline';
@@ -60,22 +61,33 @@ onMounted(() => {
     viewW.value = (scroller.value?.clientWidth ?? 800) - HEADER_W;
   });
   ro.observe(scroller.value!);
+  viewW.value = scroller.value!.clientWidth - HEADER_W;
   if (Object.keys(project.value.clips).length) fit();
+  editor.zoomAnchored = zoomBy;
 });
-onBeforeUnmount(() => ro?.disconnect());
+onBeforeUnmount(() => {
+  ro?.disconnect();
+  editor.zoomAnchored = null;
+});
 
-/** Keep the playhead visible during playback (page-flip scrolling). */
+/** Keep the playhead visible: page-flip scrolling while playing, minimal scrolling otherwise. */
 watch(editor.time, (t) => {
-  if (!editor.playing.value || !scroller.value) return;
+  const el = scroller.value;
+  if (!el) return;
   const x = timeToPx(t, zoom.value);
-  if (x > scrollLeft.value + viewW.value - 40 || x < scrollLeft.value) scroller.value.scrollLeft = Math.max(0, x - 40);
+  const left = el.scrollLeft;
+  if (editor.playing.value) {
+    if (x > left + viewW.value - 40 || x < left) el.scrollLeft = Math.max(0, x - 40);
+  } else if (x < left) el.scrollLeft = Math.max(0, x - 16);
+  else if (x > left + viewW.value) el.scrollLeft = x - viewW.value + 16;
 });
 
 function setZoomAround(z: number, anchorPx: number) {
   const el = scroller.value!;
   const t = pxToTime(el.scrollLeft + anchorPx, zoom.value);
   editor.setZoom(z);
-  requestAnimationFrame(() => {
+  // After the DOM update but before paint, so the anchor never visibly jumps.
+  void nextTick(() => {
     el.scrollLeft = Math.max(0, timeToPx(t, editor.zoom.value) - anchorPx);
   });
 }
@@ -90,18 +102,19 @@ function onWheel(e: WheelEvent) {
 }
 
 function zoomBy(f: number) {
-  const anchor = Math.max(0, timeToPx(editor.time.value, zoom.value) - scrollLeft.value);
+  // Read the live scroll offset: `scrollLeft` lags until the scroll event fires, which breaks rapid zooming.
+  const anchor = Math.max(0, timeToPx(editor.time.value, zoom.value) - scroller.value!.scrollLeft);
   setZoomAround(zoom.value * f, Math.min(anchor, viewW.value));
 }
 
 function fit() {
   editor.setZoom(zoomToFit(projectDuration(project.value) || 10_000, viewW.value));
-  requestAnimationFrame(() => scroller.value && (scroller.value.scrollLeft = 0));
+  void nextTick(() => scroller.value && (scroller.value.scrollLeft = 0));
 }
 
 const zoomSlider = computed({
   get: () => Math.log(zoom.value / MIN_ZOOM) / Math.log(MAX_ZOOM / MIN_ZOOM),
-  set: (v: number) => setZoomAround(MIN_ZOOM * Math.pow(MAX_ZOOM / MIN_ZOOM, v), Math.min(viewW.value / 2, timeToPx(editor.time.value, zoom.value) - scrollLeft.value)),
+  set: (v: number) => setZoomAround(MIN_ZOOM * Math.pow(MAX_ZOOM / MIN_ZOOM, v), Math.max(0, Math.min(viewW.value / 2, timeToPx(editor.time.value, zoom.value) - scroller.value!.scrollLeft))),
 });
 
 // ---------------------------------------------------------------------------
@@ -124,38 +137,65 @@ function trackAtY(clientY: number): Track | null {
   return null;
 }
 
+/** Is a client Y below the last lane (where dropping a clip creates a new track)? */
+function isBelowLanes(clientY: number): boolean {
+  const rect = scroller.value!.getBoundingClientRect();
+  return clientY - rect.top - RULER_H + scroller.value!.scrollTop >= totalLaneHeight.value;
+}
+
 const snapThreshold = () => pxToTime(8, zoom.value);
 const snapLine = ref<number | null>(null);
 
 // ---------------------------------------------------------------------------
 // Clip interactions
 // ---------------------------------------------------------------------------
-function track(e: PointerEvent, label: string, onMove: (ev: PointerEvent) => void, onClick?: () => void) {
-  const el = e.currentTarget as HTMLElement;
-  el.setPointerCapture(e.pointerId);
-  const sx = e.clientX;
-  const sy = e.clientY;
-  let started = false;
-  const move = (ev: PointerEvent) => {
-    if (!started) {
-      if (Math.hypot(ev.clientX - sx, ev.clientY - sy) < 3) return;
-      started = true;
+const dragCursor = ref('');
+/** Lane the dragged clip is over but cannot go to (wrong kind, locked or full). */
+const blockedTrack = ref<Id | null>(null);
+const EDGE_PX = 32;
+
+function track(e: PointerEvent, label: string, cursor: string, onMove: (ev: PointerEvent) => void, onClick?: () => void) {
+  let last: PointerEvent | null = null;
+  let raf = 0;
+  // Auto-scroll while the pointer rests near an edge, re-applying the move as content slides by.
+  const autoScroll = () => {
+    raf = requestAnimationFrame(autoScroll);
+    const el = scroller.value;
+    if (!el || !last) return;
+    const r = el.getBoundingClientRect();
+    const speed = (dist: number) => Math.ceil(((EDGE_PX - Math.max(dist, 0)) / EDGE_PX) * 18);
+    const left = last.clientX - (r.left + HEADER_W);
+    const right = r.right - last.clientX;
+    const top = last.clientY - (r.top + RULER_H);
+    const bottom = r.bottom - last.clientY;
+    const sx = el.scrollLeft;
+    const sy = el.scrollTop;
+    if (left < EDGE_PX) el.scrollLeft -= speed(left);
+    else if (right < EDGE_PX) el.scrollLeft += speed(right);
+    if (top < EDGE_PX) el.scrollTop -= speed(top);
+    else if (bottom < EDGE_PX) el.scrollTop += speed(bottom);
+    if (el.scrollLeft !== sx || el.scrollTop !== sy) onMove(last);
+  };
+  pointerDrag(e, scroller.value!, {
+    onStart() {
       editor.begin(label);
-    }
-    onMove(ev);
-  };
-  const up = (ev: PointerEvent) => {
-    el.removeEventListener('pointermove', move);
-    el.removeEventListener('pointerup', up);
-    el.removeEventListener('pointercancel', up);
-    snapLine.value = null;
-    if (!started) onClick?.();
-    else if (ev.type === 'pointercancel') editor.cancel();
-    else editor.commit();
-  };
-  el.addEventListener('pointermove', move);
-  el.addEventListener('pointerup', up);
-  el.addEventListener('pointercancel', up);
+      dragCursor.value = cursor;
+      raf = requestAnimationFrame(autoScroll);
+    },
+    onMove(ev) {
+      last = ev;
+      onMove(ev);
+    },
+    onClick,
+    onFinish(cancelled) {
+      cancelAnimationFrame(raf);
+      dragCursor.value = '';
+      snapLine.value = null;
+      blockedTrack.value = null;
+      if (cancelled) editor.cancel();
+      else editor.commit();
+    },
+  });
 }
 
 function isLocked(clip: Clip) {
@@ -174,33 +214,74 @@ function onClipDown(e: PointerEvent, clip: Clip) {
   if (!wasSelected) editor.select([clip.id]);
   if (isLocked(clip)) return;
 
-  const group = wasSelected && editor.selection.value.length > 1 ? [...editor.selection.value] : [clip.id];
+  const multi = wasSelected && editor.selection.value.length > 1;
+  const group = multi ? editor.selection.value.filter((id) => !cmd.isClipLocked(project.value, project.value.clips[id])) : [clip.id];
   const grabOffset = xToTime(e.clientX) - clip.start;
   const startClip = clip;
+  const groupClips = group.map((id) => project.value.clips[id]);
   const targets = collectSnapTargets(project.value, editor.time.value, new Set(group));
+  let createdTrack: Id | null = null;
+
+  /** Where the grabbed clip should start, snapping by whichever edge of the moved clips is closest. */
+  function snappedStart(start: number): number {
+    let best: { dist: number; start: number; target: number } | null = null;
+    for (const c of groupClips) {
+      const offset = c.start - startClip.start;
+      const s = snapRange(start + offset, c.duration, targets, snapThreshold());
+      const dist = Math.abs(s.time - (start + offset));
+      if (s.target != null && (!best || dist < best.dist)) best = { dist, start: s.time - offset, target: s.target };
+    }
+    snapLine.value = best?.target ?? null;
+    return best?.start ?? start;
+  }
+
+  function moveSingle(p: Parameters<typeof cmd.moveClip>[0], start: number, ev: PointerEvent) {
+    const kind = cmd.trackKindForClip(p, startClip);
+    const over = trackAtY(ev.clientY);
+    let next = p;
+    let target: Id | undefined;
+    if (isBelowLanes(ev.clientY)) {
+      if (!createdTrack) {
+        const lastVisual = p.tracks.map((t) => t.kind).lastIndexOf('visual');
+        const added = cmd.addTrack(p, kind, kind === 'audio' ? p.tracks.length : lastVisual + 1);
+        next = added.project;
+        createdTrack = added.trackId;
+      }
+      target = createdTrack;
+    } else if (over) target = over.id;
+
+    // A lane that can't take the clip must not stop the horizontal move.
+    const fits = !!target && next.tracks.some((t) => t.id === target && t.kind === kind && !t.locked);
+    let moved = fits ? cmd.moveClip(next, startClip.id, start, target) : next;
+    if (!fits || moved.clips[startClip.id].trackId !== target) moved = cmd.moveClip(moved, startClip.id, start);
+    const finalTrack = moved.clips[startClip.id].trackId;
+    blockedTrack.value = target && finalTrack !== target ? target : null;
+    if (createdTrack && finalTrack !== createdTrack) {
+      moved = cmd.removeTrack(moved, createdTrack);
+      createdTrack = null;
+    }
+    return moved;
+  }
 
   track(
     e,
     group.length > 1 ? 'Move clips' : 'Move clip',
+    'grabbing',
     (ev) => {
       let start = Math.max(0, xToTime(ev.clientX) - grabOffset);
-      if (editor.snapping.value !== ev.altKey) {
-        const s = snapRange(start, startClip.duration, targets, snapThreshold());
-        start = s.time;
-        snapLine.value = s.target;
-      } else snapLine.value = null;
+      if (editor.snapping.value !== ev.altKey) start = snappedStart(start);
+      else snapLine.value = null;
       start = snapToFrame(start, project.value.settings.fps);
       if (group.length > 1) {
         // `start` is where the grabbed clip should be; move the group by the remaining delta.
         editor.apply('Move clips', (p) => cmd.moveClipsBy(p, group, start - (p.clips[startClip.id]?.start ?? startClip.start)));
       } else {
-        const over = trackAtY(ev.clientY);
-        editor.apply('Move clip', (p) => cmd.moveClip(p, startClip.id, start, over && !over.locked ? over.id : undefined));
+        editor.apply('Move clip', (p) => moveSingle(p, start, ev));
       }
     },
     () => {
       // Plain click on an already-selected clip within a multi-selection: select just it.
-      if (wasSelected && editor.selection.value.length > 1) editor.select([clip.id]);
+      if (multi) editor.select([clip.id]);
     },
   );
 }
@@ -209,8 +290,10 @@ function onTrim(e: PointerEvent, clip: Clip, edge: 'start' | 'end') {
   if (e.button !== 0 || isLocked(clip)) return;
   editor.select([clip.id]);
   const targets = collectSnapTargets(project.value, editor.time.value, new Set([clip.id]));
-  track(e, 'Trim clip', (ev) => {
-    let t = xToTime(ev.clientX);
+  // Keep the distance between the pointer and the edge, so grabbing a handle never moves the edge.
+  const grabOffset = xToTime(e.clientX) - (edge === 'start' ? clip.start : clip.start + clip.duration);
+  track(e, 'Trim clip', 'ew-resize', (ev) => {
+    let t = xToTime(ev.clientX) - grabOffset;
     if (editor.snapping.value !== ev.altKey) {
       const s = snapTime(t, targets, snapThreshold());
       t = s.time;
@@ -225,26 +308,47 @@ function onLaneDown(e: PointerEvent) {
   if (e.button !== 0) return;
   if (!(e.shiftKey || e.metaKey || e.ctrlKey)) editor.select([]);
   // Clicking empty space also moves the playhead (like most editors).
-  editor.seek(xToTime(e.clientX));
+  editor.seek(snapToFrame(xToTime(e.clientX), project.value.settings.fps), true);
 }
 
 // ---------------------------------------------------------------------------
 // Drag & drop assets / files from outside
 // ---------------------------------------------------------------------------
-const dropPreview = ref<{ trackId: Id | null; time: number } | null>(null);
+const dropPreview = ref<{ trackId: Id | null; time: number; duration: number | null } | null>(null);
 function onDragOver(e: DragEvent) {
   const types = e.dataTransfer?.types ?? [];
   if (!types.includes(ASSET_DRAG_TYPE) && !types.includes('Files')) return;
   e.preventDefault();
   const t = trackAtY(e.clientY);
-  dropPreview.value = { trackId: t?.id ?? null, time: xToTime(e.clientX) };
+  const asset = editor.draggedAsset.value ? project.value.assets[editor.draggedAsset.value] : undefined;
+  const duration = asset ? createMediaClip(project.value, asset, project.value.tracks[0].id, 0).duration : null;
+  let time = xToTime(e.clientX);
+  if (editor.snapping.value) {
+    const targets = collectSnapTargets(project.value, editor.time.value);
+    time = duration != null ? snapRange(time, duration, targets, snapThreshold()).time : snapTime(time, targets, snapThreshold()).time;
+  }
+  const fits = !!t && (!asset || (asset.kind === 'audio') === (t.kind === 'audio'));
+  dropPreview.value = { trackId: t?.id ?? null, time, duration: fits ? duration : null };
 }
+// A cancelled or outside drop fires no `drop` here, only the source's dragend.
+watch(editor.draggedAsset, (id) => {
+  if (!id) dropPreview.value = null;
+});
+const dropGhost = computed(() => {
+  const d = dropPreview.value;
+  if (!d || d.duration == null || !d.trackId) return null;
+  let top = 0;
+  for (const t of tracks.value) {
+    if (t.id === d.trackId) return { x: timeToPx(d.time, zoom.value), w: timeToPx(d.duration, zoom.value), top, h: laneHeight(t) - 4 };
+    top += laneHeight(t);
+  }
+  return null;
+});
 async function onDrop(e: DragEvent) {
   e.preventDefault();
   const at = dropPreview.value;
   dropPreview.value = null;
-  const time = at?.time ?? xToTime(e.clientX);
-  const snapped = editor.snapping.value ? snapTime(time, collectSnapTargets(project.value, editor.time.value), snapThreshold()).time : time;
+  const snapped = at?.time ?? xToTime(e.clientX);
   const assetId = e.dataTransfer?.getData(ASSET_DRAG_TYPE);
   if (assetId) {
     editor.addAssetToTimeline(assetId, snapped, at?.trackId ?? undefined);
@@ -298,7 +402,7 @@ const totalLaneHeight = computed(() => tracks.value.reduce((s, t) => s + laneHei
       <button class="icon-btn" title="Fit timeline" @click="fit"><Maximize2 :size="15" /></button>
     </div>
 
-    <div ref="scroller" class="scroller" @scroll="onScroll" @wheel="onWheel" @dragover="onDragOver" @dragleave.self="dropPreview = null" @drop="onDrop">
+    <div ref="scroller" class="scroller" :style="{ cursor: dragCursor }" @scroll="onScroll" @wheel="onWheel" @dragover="onDragOver" @dragleave="dragExited($event) && (dropPreview = null)" @drop="onDrop">
       <div class="grid" :style="{ width: contentWidth + HEADER_W + 'px', gridTemplateColumns: `${HEADER_W}px ${contentWidth}px` }">
         <!-- corner -->
         <div class="corner" :style="{ height: RULER_H + 'px' }" />
@@ -343,7 +447,7 @@ const totalLaneHeight = computed(() => tracks.value.reduce((s, t) => s + laneHei
             v-for="t in tracks"
             :key="t.id"
             class="lane"
-            :class="[t.kind, { hidden: t.hidden, locked: t.locked, drop: dropPreview?.trackId === t.id }]"
+            :class="[t.kind, { hidden: t.hidden, locked: t.locked, drop: dropPreview?.trackId === t.id, blocked: blockedTrack === t.id }]"
             :style="{ height: laneHeight(t) + 'px' }"
             :data-track-id="t.id"
           >
@@ -364,6 +468,7 @@ const totalLaneHeight = computed(() => tracks.value.reduce((s, t) => s + laneHei
           </div>
           <div v-if="!Object.keys(project.clips).length" class="lane-empty">Drag media here</div>
           <div v-if="snapLine != null" class="snap-line" :style="{ transform: `translateX(${timeToPx(snapLine, zoom)}px)`, height: totalLaneHeight + 'px' }" />
+          <div v-if="dropGhost" class="drop-ghost" data-testid="drop-ghost" :style="{ transform: `translate(${dropGhost.x}px, ${dropGhost.top + 2}px)`, width: dropGhost.w + 'px', height: dropGhost.h + 'px' }" />
           <div v-if="dropPreview" class="drop-line" :style="{ transform: `translateX(${timeToPx(dropPreview.time, zoom)}px)`, height: totalLaneHeight + 'px' }" />
         </div>
         <!-- playhead line (the draggable head is drawn by the ruler) -->
@@ -508,6 +613,19 @@ const totalLaneHeight = computed(() => tracks.value.reduce((s, t) => s + laneHei
 }
 .lane.drop {
   background: var(--accent-soft);
+}
+.lane.blocked {
+  background: rgba(240, 82, 82, 0.12);
+}
+.drop-ghost {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border-radius: 6px;
+  border: 1px dashed var(--accent);
+  background: var(--accent-soft);
+  pointer-events: none;
+  z-index: 2;
 }
 .lane-empty {
   position: absolute;

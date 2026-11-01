@@ -47,6 +47,11 @@ function setClips(project: Project, clips: Record<Id, Clip>): Project {
   return { ...project, clips };
 }
 
+/** Clips on locked tracks are read-only: every clip-editing command below refuses them. */
+export function isClipLocked(project: Project, clip: Clip): boolean {
+  return !!project.tracks.find((t) => t.id === clip.trackId)?.locked;
+}
+
 export function replaceClip(project: Project, clip: Clip): Project {
   if (project.clips[clip.id] === clip) return project;
   return setClips(project, { ...project.clips, [clip.id]: clip });
@@ -194,7 +199,7 @@ export function insertClip(project: Project, clip: Clip, opts: { trackId?: Id; s
  */
 export function moveClip(project: Project, clipId: Id, start: TimeMs, trackId?: Id): Project {
   const clip = project.clips[clipId];
-  if (!clip) return project;
+  if (!clip || isClipLocked(project, clip)) return project;
   const tId = trackId ?? clip.trackId;
   const track = project.tracks.find((t) => t.id === tId);
   if (!clipFitsTrack(project, clip, track) || track!.locked) return project;
@@ -210,12 +215,12 @@ export function moveClip(project: Project, clipId: Id, start: TimeMs, trackId?: 
  * The move is clamped so no clip goes below 0, and rejected entirely if anything would overlap.
  */
 export function moveClipsBy(project: Project, ids: readonly Id[], delta: TimeMs): Project {
-  const clips = ids.map((id) => project.clips[id]).filter(Boolean);
+  const clips = ids.map((id) => project.clips[id]).filter((c) => c && !isClipLocked(project, c));
   if (!clips.length || delta === 0) return project;
   const minStart = Math.min(...clips.map((c) => c.start));
   const d = Math.max(delta, -minStart);
   if (d === 0) return project;
-  const exclude = new Set(ids);
+  const exclude = new Set(clips.map((c) => c.id));
   for (const c of clips) {
     if (overlaps(project, c.trackId, c.start + d, c.duration, exclude)) return project;
   }
@@ -242,7 +247,7 @@ function neighbours(project: Project, clip: Clip): { prevEnd: TimeMs; nextStart:
 /** Move the IN point of a clip to `newStart` (keeps the out point fixed). */
 export function trimStart(project: Project, clipId: Id, newStart: TimeMs): Project {
   const clip = project.clips[clipId];
-  if (!clip) return project;
+  if (!clip || isClipLocked(project, clip)) return project;
   const end = clipEnd(clip);
   const { prevEnd } = neighbours(project, clip);
   let min = prevEnd;
@@ -267,7 +272,7 @@ export function trimStart(project: Project, clipId: Id, newStart: TimeMs): Proje
 /** Move the OUT point of a clip to `newEnd` (keeps the in point fixed). */
 export function trimEnd(project: Project, clipId: Id, newEnd: TimeMs): Project {
   const clip = project.clips[clipId];
-  if (!clip) return project;
+  if (!clip || isClipLocked(project, clip)) return project;
   const { nextStart } = neighbours(project, clip);
   const maxEnd = Math.min(nextStart, clip.start + maxClipDuration(project, clip));
   const e = round(Math.max(Math.min(newEnd, maxEnd), clip.start + MIN_CLIP_DURATION));
@@ -308,7 +313,7 @@ export function splitAt(project: Project, time: TimeMs, ids?: readonly Id[]): { 
 }
 
 export function deleteClips(project: Project, ids: readonly Id[]): Project {
-  const present = ids.filter((id) => project.clips[id]);
+  const present = ids.filter((id) => project.clips[id] && !isClipLocked(project, project.clips[id]));
   if (!present.length) return project;
   const clips = { ...project.clips };
   for (const id of present) delete clips[id];
@@ -318,7 +323,7 @@ export function deleteClips(project: Project, ids: readonly Id[]): Project {
 /** Delete clips and close the gaps they leave on their tracks. */
 export function rippleDelete(project: Project, ids: readonly Id[]): Project {
   let next = project;
-  const removed = ids.map((id) => project.clips[id]).filter(Boolean).sort((a, b) => b.start - a.start);
+  const removed = ids.map((id) => project.clips[id]).filter((c) => c && !isClipLocked(project, c)).sort((a, b) => b.start - a.start);
   for (const c of removed) {
     next = deleteClips(next, [c.id]);
     const later = clipsOnTrack(next, c.trackId).filter((o) => o.start >= clipEnd(c) - 0.001);
@@ -368,7 +373,7 @@ export function pasteClips(project: Project, clips: readonly Clip[], time: TimeM
 /** Shallow-merge a patch into a clip. Use the specialised helpers for transform and keyframes. */
 export function updateClip<C extends Clip>(project: Project, clipId: Id, patch: Partial<Omit<C, 'id' | 'type'>>): Project {
   const clip = project.clips[clipId];
-  if (!clip) return project;
+  if (!clip || isClipLocked(project, clip)) return project;
   const keys = Object.keys(patch) as (keyof typeof patch)[];
   if (keys.every((k) => (clip as unknown as C)[k as keyof C] === patch[k])) return project;
   return replaceClip(project, { ...clip, ...patch } as Clip);
@@ -377,7 +382,7 @@ export function updateClip<C extends Clip>(project: Project, clipId: Id, patch: 
 /** Merge a patch into a nested object field (e.g. `style` of a text clip). */
 export function updateClipField(project: Project, clipId: Id, field: string, patch: Record<string, unknown>): Project {
   const clip = project.clips[clipId] as unknown as Record<string, unknown>;
-  if (!clip || typeof clip[field] !== 'object') return project;
+  if (!clip || typeof clip[field] !== 'object' || isClipLocked(project, clip as unknown as Clip)) return project;
   const cur = clip[field] as Record<string, unknown>;
   if (Object.keys(patch).every((k) => cur[k] === patch[k])) return project;
   return replaceClip(project, { ...clip, [field]: { ...cur, ...patch } } as unknown as Clip);
@@ -387,13 +392,17 @@ function isVisual(clip: Clip | undefined): clip is Clip & VisualClipBase {
   return !!clip && 'transform' in clip;
 }
 
+function isEditableVisual(project: Project, clip: Clip | undefined): clip is Clip & VisualClipBase {
+  return isVisual(clip) && !isClipLocked(project, clip);
+}
+
 /**
  * Set transform values at absolute `time`. For a property that already has keyframes,
  * a keyframe is added/updated at `time` (auto-keying); otherwise the base value changes.
  */
 export function setTransform(project: Project, clipId: Id, values: Partial<Transform>, time: TimeMs): Project {
   const clip = project.clips[clipId];
-  if (!isVisual(clip)) return project;
+  if (!isEditableVisual(project, clip)) return project;
   const local = round(Math.min(Math.max(time - clip.start, 0), clip.duration));
   let transform = clip.transform;
   let keyframes = clip.keyframes;
@@ -417,7 +426,7 @@ export function setTransform(project: Project, clipId: Id, values: Partial<Trans
  */
 export function toggleKeyframe(project: Project, clipId: Id, prop: AnimatableProp, time: TimeMs): Project {
   const clip = project.clips[clipId];
-  if (!isVisual(clip)) return project;
+  if (!isEditableVisual(project, clip)) return project;
   const local = round(Math.min(Math.max(time - clip.start, 0), clip.duration));
   const frames = clip.keyframes[prop];
   let nextFrames;
@@ -428,17 +437,19 @@ export function toggleKeyframe(project: Project, clipId: Id, prop: AnimatablePro
     nextFrames = upsertKeyframe(frames, local, value);
   }
   const keyframes = { ...clip.keyframes };
+  let transform = clip.transform;
   if (nextFrames.length) keyframes[prop] = nextFrames;
   else {
     delete keyframes[prop];
     // Keep the last animated value as the new base value so removing the last key does not jump.
+    transform = { ...transform, [prop]: frames![0].value };
   }
-  return replaceClip(project, { ...clip, keyframes } as Clip);
+  return replaceClip(project, { ...clip, transform, keyframes } as Clip);
 }
 
 export function setKeyframeEasing(project: Project, clipId: Id, prop: AnimatableProp, localTime: TimeMs, easing: Easing): Project {
   const clip = project.clips[clipId];
-  if (!isVisual(clip)) return project;
+  if (!isEditableVisual(project, clip)) return project;
   const frames = clip.keyframes[prop];
   const i = findKeyframeIndex(frames, localTime);
   if (!frames || i < 0 || frames[i].easing === easing) return project;
@@ -450,7 +461,7 @@ export function setKeyframeEasing(project: Project, clipId: Id, prop: Animatable
 /** Move one keyframe (all props at that time) to a new relative time. */
 export function moveKeyframes(project: Project, clipId: Id, fromLocal: TimeMs, toLocal: TimeMs): Project {
   const clip = project.clips[clipId];
-  if (!isVisual(clip)) return project;
+  if (!isEditableVisual(project, clip)) return project;
   const to = round(Math.min(Math.max(toLocal, 0), clip.duration));
   if (Math.abs(to - fromLocal) < 0.5) return project;
   const keyframes = { ...clip.keyframes };
@@ -469,7 +480,7 @@ export function moveKeyframes(project: Project, clipId: Id, fromLocal: TimeMs, t
 
 export function clearKeyframes(project: Project, clipId: Id, prop?: AnimatableProp): Project {
   const clip = project.clips[clipId];
-  if (!isVisual(clip)) return project;
+  if (!isEditableVisual(project, clip)) return project;
   if (prop ? !clip.keyframes[prop] : !Object.keys(clip.keyframes).length) return project;
   const keyframes = { ...clip.keyframes };
   if (prop) delete keyframes[prop];

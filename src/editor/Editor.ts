@@ -68,6 +68,10 @@ export class Editor {
   readonly canRedo = shallowRef(false);
   /** Bumped when media finished loading/decoding (viewer re-renders). */
   readonly mediaVersion = shallowRef(0);
+  /** Asset currently being dragged from the media panel (for the timeline drop ghost). */
+  readonly draggedAsset = shallowRef<Id | null>(null);
+  /** Bumped on every history change so undo/redo labels stay reactive. */
+  private readonly historyVersion = shallowRef(0);
   /** Transient message shown to the user (toast). */
   readonly notice = shallowRef<{ id: number; text: string; kind: 'info' | 'error' } | null>(null);
 
@@ -75,6 +79,8 @@ export class Editor {
   readonly audio: AudioPreview;
   /** Set by the viewer: draws the current frame immediately (used by the playback loop). */
   renderNow: (() => void) | null = null;
+  /** Set by the timeline: zooms around the playhead and keeps it in place on screen. */
+  zoomAnchored: ((factor: number) => void) | null = null;
 
   private history = new History<Project, Id[]>(200);
   private tx: Transaction | null = null;
@@ -137,11 +143,17 @@ export class Editor {
     }
   }
 
+  /** One step of a continuous edit such as a colour picker: opens a transaction; finish with `commit()`. */
+  liveEdit(label: string, fn: (p: Project) => Project) {
+    if (!this.tx) this.begin(label);
+    this.apply(label, fn);
+  }
+
   /** Abort a transaction and restore the state before `begin()`. */
   cancel() {
     const tx = this.tx;
     this.tx = null;
-    if (tx) this.setProject(tx.before, false);
+    if (tx) this.setProject(tx.before);
   }
 
   get inTransaction() {
@@ -166,9 +178,11 @@ export class Editor {
   }
 
   get undoLabel() {
+    void this.historyVersion.value;
     return this.history.undoLabel;
   }
   get redoLabel() {
+    void this.historyVersion.value;
     return this.history.redoLabel;
   }
 
@@ -176,6 +190,7 @@ export class Editor {
     const prev = this.project.value;
     this.project.value = p;
     this.syncHistoryFlags();
+    this.clampPlayheadAfterShrink(prev, p);
     if (prev.assets !== p.assets || prev.clips !== p.clips) {
       const clipIds = new Set(Object.keys(p.clips));
       const assetIds = new Set(Object.keys(p.assets));
@@ -187,7 +202,15 @@ export class Editor {
     if (markDirty) this.scheduleSave();
   }
 
+  /** Pull the playhead back when an edit removes the content it was on (a parked playhead past the end stays). */
+  private clampPlayheadAfterShrink(prev: Project, next: Project) {
+    if (this.tx || this.playing.value || prev.clips === next.clips) return;
+    const end = projectDuration(next);
+    if (this.time.value > end && this.time.value <= projectDuration(prev) + 0.5) this.setTime(end, true);
+  }
+
   private syncHistoryFlags() {
+    this.historyVersion.value++;
     this.canUndo.value = this.history.canUndo;
     this.canRedo.value = this.history.canRedo;
   }
@@ -278,6 +301,11 @@ export class Editor {
     this.zoom.value = clampZoom(z);
   }
 
+  zoomBy(factor: number) {
+    if (this.zoomAnchored) this.zoomAnchored(factor);
+    else this.setZoom(this.zoom.value * factor);
+  }
+
   // ==========================================================================
   // Time & playback
   // ==========================================================================
@@ -290,8 +318,9 @@ export class Editor {
     return frameDuration(this.project.value.settings.fps);
   }
 
-  seek(t: TimeMs) {
-    const time = clamp(t, 0, Math.max(this.duration, 0));
+  /** Move the playhead. Clamped to the project end unless `pastEnd` (pointer seeks on the timeline). */
+  seek(t: TimeMs, pastEnd = false) {
+    const time = pastEnd ? Math.max(0, t) : clamp(t, 0, Math.max(this.duration, 0));
     if (this.playing.value) {
       this.pause();
       this.setTime(time, true);
@@ -518,6 +547,10 @@ export class Editor {
   deleteSelection(ripple = false) {
     const ids = this.selection.value;
     if (!ids.length) return;
+    if (ids.every((id) => cmd.isClipLocked(this.project.value, this.project.value.clips[id]))) {
+      this.toast('Unlock the track to delete this clip');
+      return;
+    }
     this.apply(ripple ? 'Ripple delete' : 'Delete', (p) => (ripple ? cmd.rippleDelete(p, ids) : cmd.deleteClips(p, ids)), []);
   }
 
@@ -557,6 +590,14 @@ export class Editor {
   /** Set transform values on a clip at the playhead (auto-keys animated props). */
   setTransform(clipId: Id, values: Partial<Transform>, label = 'Transform') {
     this.apply(label, (p) => cmd.setTransform(p, clipId, values, this.time.value));
+  }
+
+  /** Nudge the selected clips visible at the playhead by project pixels. */
+  nudgeSelection(dx: number, dy: number) {
+    const sel = new Set(this.selection.value);
+    const nodes = buildScene(this.project.value, this.time.value).filter((n) => sel.has(n.clip.id));
+    if (!nodes.length) return;
+    this.apply('Nudge', (p) => nodes.reduce((acc, n) => cmd.setTransform(acc, n.clip.id, { x: n.transform.x + dx, y: n.transform.y + dy }, this.time.value), p));
   }
 
   toggleKeyframe(clipId: Id, prop: AnimatableProp) {

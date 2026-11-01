@@ -273,3 +273,46 @@ describe('transform & keyframes', () => {
     expect(cmd.updateClipField(p, t.id, 'style', { color: '#ff0000' })).toBe(p);
   });
 });
+
+describe('locked tracks', () => {
+  function locked() {
+    const { project, clipIds, trackId } = projectWith('image', [{ start: 0 }]);
+    return { p: cmd.updateTrack(project, trackId, { locked: true }), id: clipIds[0] };
+  }
+
+  it('refuses every edit to a clip on a locked track', () => {
+    const { p, id } = locked();
+    expect(cmd.deleteClips(p, [id])).toBe(p);
+    expect(cmd.rippleDelete(p, [id])).toBe(p);
+    expect(cmd.moveClip(p, id, 1000)).toBe(p);
+    expect(cmd.moveClipsBy(p, [id], 1000)).toBe(p);
+    expect(cmd.trimStart(p, id, 1000)).toBe(p);
+    expect(cmd.trimEnd(p, id, 1000)).toBe(p);
+    expect(cmd.setTransform(p, id, { x: 1 }, 0)).toBe(p);
+    expect(cmd.toggleKeyframe(p, id, 'x', 0)).toBe(p);
+    expect(cmd.updateClip(p, id, { name: 'x' })).toBe(p);
+  });
+
+  it('a group move leaves locked clips where they are', () => {
+    const { project, clipIds, trackId } = projectWith('image', [{ start: 0 }]);
+    const added = cmd.addTrack(project, 'visual');
+    const other = { ...project.clips[clipIds[0]], id: 'other', trackId: added.trackId };
+    const p = cmd.updateTrack(cmd.replaceClip(added.project, other), trackId, { locked: true });
+    const next = cmd.moveClipsBy(p, [clipIds[0], 'other'], 1000);
+    expect(next.clips[clipIds[0]].start).toBe(0);
+    expect(next.clips.other.start).toBe(1000);
+  });
+});
+
+describe('removing the last keyframe', () => {
+  it('keeps the keyed value as the new base value', () => {
+    const { project, clipIds } = projectWith('image', [{ start: 0 }]);
+    const id = clipIds[0];
+    let p = cmd.toggleKeyframe(project, id, 'opacity', 0);
+    p = cmd.setTransform(p, id, { opacity: 0.4 }, 0);
+    p = cmd.toggleKeyframe(p, id, 'opacity', 0);
+    const clip = p.clips[id] as MediaClip;
+    expect(clip.keyframes.opacity).toBeUndefined();
+    expect(clip.transform.opacity).toBe(0.4);
+  });
+});

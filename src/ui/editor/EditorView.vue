@@ -40,7 +40,21 @@ async function load() {
 }
 
 function onKey(e: KeyboardEvent) {
-  if (editor.value && !e.defaultPrevented) handleShortcut(editor.value, e);
+  // Dialogs own the keyboard: nothing may edit the project behind them.
+  if (editor.value && !e.defaultPrevented && !document.querySelector('[role="dialog"]')) handleShortcut(editor.value, e);
+}
+/** Closed dropdowns keep focus and would swallow shortcuts such as Space. */
+function onChange(e: Event) {
+  if (e.target instanceof HTMLSelectElement) e.target.blur();
+}
+/** A file dropped outside a drop zone must not navigate away from the editor. */
+function onDragOver(e: DragEvent) {
+  if (e.defaultPrevented || !e.dataTransfer) return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = 'none';
+}
+function onDrop(e: DragEvent) {
+  e.preventDefault();
 }
 function onHide() {
   void editor.value?.save();
@@ -54,12 +68,18 @@ function onBeforeUnload(e: BeforeUnloadEvent) {
 onMounted(() => {
   void load();
   window.addEventListener('keydown', onKey);
+  window.addEventListener('change', onChange);
+  window.addEventListener('dragover', onDragOver);
+  window.addEventListener('drop', onDrop);
   window.addEventListener('pagehide', onHide);
   window.addEventListener('beforeunload', onBeforeUnload);
   document.addEventListener('visibilitychange', onHide);
 });
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKey);
+  window.removeEventListener('change', onChange);
+  window.removeEventListener('dragover', onDragOver);
+  window.removeEventListener('drop', onDrop);
   window.removeEventListener('pagehide', onHide);
   window.removeEventListener('beforeunload', onBeforeUnload);
   document.removeEventListener('visibilitychange', onHide);

@@ -99,6 +99,36 @@ describe('Editor timeline actions', () => {
     expect(editor.time.value).toBeCloseTo(100);
   });
 
+  it('seeks past the end only when asked, and pulls back when content is removed', async () => {
+    const { editor } = await setup(withImage);
+    const id = editor.addAssetToTimeline(Object.keys(editor.project.value.assets)[0], 0)!;
+    editor.seek(9000, true);
+    expect(editor.time.value).toBe(9000);
+    editor.seek(5000);
+    editor.select([id]);
+    editor.deleteSelection();
+    expect(editor.time.value).toBe(0);
+  });
+
+  it('does not delete clips on a locked track', async () => {
+    const { editor } = await setup(withImage);
+    const id = editor.addAssetToTimeline(Object.keys(editor.project.value.assets)[0], 0)!;
+    const trackId = editor.project.value.clips[id].trackId;
+    editor.apply('Lock', (p) => cmd.updateTrack(p, trackId, { locked: true }));
+    editor.deleteSelection();
+    expect(editor.project.value.clips[id]).toBeDefined();
+  });
+
+  it('nudges selected clips in one undo step per press', async () => {
+    const { editor } = await setup(withImage);
+    const id = editor.addAssetToTimeline(Object.keys(editor.project.value.assets)[0], 0)!;
+    const x0 = (editor.project.value.clips[id] as MediaClip).transform.x;
+    editor.nudgeSelection(10, 0);
+    expect((editor.project.value.clips[id] as MediaClip).transform.x).toBe(x0 + 10);
+    editor.undo();
+    expect((editor.project.value.clips[id] as MediaClip).transform.x).toBe(x0);
+  });
+
   it('jumps between cut points', async () => {
     const { editor } = await setup(withImage);
     const a = Object.keys(editor.project.value.assets)[0];

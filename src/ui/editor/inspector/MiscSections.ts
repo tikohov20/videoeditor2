@@ -18,7 +18,11 @@ const SolidSection = defineComponent({
             type: 'color',
             class: 'swatch',
             value: props.clip.color,
-            onChange: (e: Event) => editor.updateClip(props.clip.id, { color: (e.target as HTMLInputElement).value }, 'Color'),
+            onInput: (e: Event) => {
+              if (!editor.inTransaction) editor.begin('Color');
+              editor.updateClip(props.clip.id, { color: (e.target as HTMLInputElement).value }, 'Color');
+            },
+            onChange: () => editor.commit(),
           }),
           props.clip.color,
         ]),

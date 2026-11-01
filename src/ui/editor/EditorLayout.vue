@@ -48,7 +48,7 @@ function startResize(e: PointerEvent) {
 }
 
 function onGlobalKey(e: KeyboardEvent) {
-  if (e.key === '?' && !(e.target instanceof HTMLInputElement) && !(e.target instanceof HTMLTextAreaElement)) {
+  if (e.key === '?' && !document.querySelector('[role="dialog"]') && !(e.target instanceof HTMLInputElement) && !(e.target instanceof HTMLTextAreaElement)) {
     showShortcuts.value = true;
   }
 }

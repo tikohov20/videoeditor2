@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { AudioLines, Film, Image as ImageIcon, Square, Trash2, Type } from '@lucide/vue';
+import { AudioLines, Film, Image as ImageIcon, Lock, Square, Trash2, Type } from '@lucide/vue';
 import NumberField from '../../components/NumberField.vue';
 import { useEditor } from '../context';
 import { sectionsFor } from './registry';
@@ -29,13 +29,17 @@ const kindIcon = computed(() => {
   return k === 'audio' ? AudioLines : k === 'video' ? Film : ImageIcon;
 });
 
+const locked = computed(() => !!clip.value && cmd.isClipLocked(project.value, clip.value));
+
 function setStart(sec: number) {
   const c = clip.value!;
   editor.apply('Move clip', (p) => cmd.moveClip(p, c.id, sec * 1000));
+  if (Math.abs(editor.project.value.clips[c.id].start - sec * 1000) > 1) editor.toast('Another clip is in the way: moved as close as possible');
 }
 function setDuration(sec: number) {
   const c = clip.value!;
   editor.apply('Trim clip', (p) => cmd.trimEnd(p, c.id, c.start + sec * 1000));
+  if (Math.abs(editor.project.value.clips[c.id].duration - sec * 1000) > 1) editor.toast('Length is limited by the next clip or the source media');
 }
 const maxDur = computed(() => (clip.value ? maxClipDuration(project.value, clip.value) / 1000 : Infinity));
 
@@ -65,7 +69,8 @@ const tips = computed(() => listShortcuts().filter((s) => ['play', 'split', 'del
         />
         <button class="icon-btn sm" title="Delete clip (Del)" @click="editor.deleteSelection()"><Trash2 :size="14" /></button>
       </header>
-      <div class="body">
+      <fieldset class="body" :disabled="locked">
+        <div v-if="locked" class="locked-note" data-testid="locked-note"><Lock :size="13" /> Track is locked</div>
         <div class="section">
           <span class="section-title">Timing</span>
           <div class="two">
@@ -74,7 +79,7 @@ const tips = computed(() => listShortcuts().filter((s) => ['play', 'split', 'del
           </div>
         </div>
         <component :is="s.component" v-for="s in sections" :key="s.id + clip.id" :clip="clip" />
-      </div>
+      </fieldset>
     </template>
 
     <!-- Multiple clips -->
@@ -108,7 +113,7 @@ const tips = computed(() => listShortcuts().filter((s) => ['play', 'split', 'del
           </div>
           <div class="two">
             <label class="lbl">Background</label>
-            <input type="color" class="swatch" :value="project.settings.background" @change="editor.apply('Background', (p) => cmd.updateSettings(p, { background: ($event.target as HTMLInputElement).value }))" />
+            <input type="color" class="swatch" :value="project.settings.background" @input="editor.liveEdit('Background', (p) => cmd.updateSettings(p, { background: ($event.target as HTMLInputElement).value }))" @change="editor.commit()" />
           </div>
         </div>
         <div class="section tips">
@@ -155,6 +160,21 @@ const tips = computed(() => listShortcuts().filter((s) => ['play', 'split', 'del
   display: flex;
   flex-direction: column;
   gap: 18px;
+}
+fieldset.body {
+  border: 0;
+  margin: 0;
+  min-width: 0;
+}
+fieldset.body:disabled {
+  opacity: 0.75;
+}
+.locked-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--warn);
+  font-size: 12px;
 }
 .section,
 .body :deep(.insp-section) {

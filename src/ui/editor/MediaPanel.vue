@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
+import Modal from '../components/Modal.vue';
+import { dragExited } from './pointerDrag';
 import { AudioLines, Film, Image as ImageIcon, Loader2, Plus, Square, Trash2, Type, Upload, AlertTriangle } from '@lucide/vue';
 import { ASSET_DRAG_TYPE, useEditor } from './context';
 import { ACCEPTED_FILE_TYPES } from '../../engine/media/importer';
@@ -29,6 +31,17 @@ function onDragStart(e: DragEvent, a: Asset) {
   e.dataTransfer?.setData(ASSET_DRAG_TYPE, a.id);
   e.dataTransfer?.setData('text/plain', a.name);
   if (e.dataTransfer) e.dataTransfer.effectAllowed = 'copy';
+  editor.draggedAsset.value = a.id;
+}
+/** Removing media also removes its clips, so ask first when it is in use. */
+const confirmRemove = ref<Asset | null>(null);
+function requestRemove(a: Asset) {
+  if (usage.value[a.id]) confirmRemove.value = a;
+  else editor.removeAsset(a.id);
+}
+function doRemove() {
+  if (confirmRemove.value) editor.removeAsset(confirmRemove.value.id);
+  confirmRemove.value = null;
 }
 function onDragOver(e: DragEvent) {
   if (e.dataTransfer?.types.includes('Files')) {
@@ -64,7 +77,7 @@ const errors = computed(() => {
       <button role="tab" :class="{ active: tab === 'elements' }" @click="tab = 'elements'"><Square :size="15" /> Elements</button>
     </nav>
 
-    <section v-if="tab === 'media'" class="content" :class="{ dragging }" @dragover="onDragOver" @dragleave.self="dragging = false" @drop.prevent="onDrop">
+    <section v-if="tab === 'media'" class="content" :class="{ dragging }" @dragover="onDragOver" @dragleave="dragExited($event) && (dragging = false)" @drop.prevent="onDrop">
       <button class="btn import" data-testid="import" @click="fileInput?.click()"><Upload :size="15" /> Import media</button>
       <input ref="fileInput" type="file" multiple :accept="ACCEPTED_FILE_TYPES" hidden data-testid="file-input" @change="onFiles(($event.target as HTMLInputElement).files); ($event.target as HTMLInputElement).value = ''" />
 
@@ -91,6 +104,7 @@ const errors = computed(() => {
           :title="`${a.name}\nDrag to the timeline or click + to add at the playhead`"
           data-testid="asset"
           @dragstart="onDragStart($event, a)"
+          @dragend="editor.draggedAsset.value = null"
           @dblclick="editor.addAssetToTimeline(a.id)"
         >
           <div class="thumb">
@@ -101,7 +115,7 @@ const errors = computed(() => {
             <span v-if="errors.has(a.id)" class="bad" :title="errors.get(a.id)"><AlertTriangle :size="14" /></span>
             <div class="actions">
               <button class="icon-btn sm add" title="Add at playhead" data-testid="add-asset" @click.stop="editor.addAssetToTimeline(a.id)"><Plus :size="15" /></button>
-              <button class="icon-btn sm" title="Remove from project" @click.stop="editor.removeAsset(a.id)"><Trash2 :size="14" /></button>
+              <button class="icon-btn sm" title="Remove from project" data-testid="remove-asset" @click.stop="requestRemove(a)"><Trash2 :size="14" /></button>
             </div>
           </div>
           <div class="name">
@@ -137,6 +151,15 @@ const errors = computed(() => {
         <button v-for="c in COLORS" :key="c" class="color" :style="{ background: c }" :title="c" @click="editor.addSolid(c)" />
       </div>
     </section>
+    <Modal v-if="confirmRemove" title="Remove media?" @close="confirmRemove = null">
+      <p>
+        <b>{{ confirmRemove.name }}</b> is used by {{ usage[confirmRemove.id] }} clip{{ usage[confirmRemove.id] > 1 ? 's' : '' }} on the timeline. Removing it also removes {{ usage[confirmRemove.id] > 1 ? 'them' : 'it' }}.
+      </p>
+      <template #footer>
+        <button class="btn" @click="confirmRemove = null">Cancel</button>
+        <button class="btn primary" style="background: var(--danger); border-color: var(--danger)" data-testid="confirm-remove" @click="doRemove">Remove</button>
+      </template>
+    </Modal>
   </aside>
 </template>
 

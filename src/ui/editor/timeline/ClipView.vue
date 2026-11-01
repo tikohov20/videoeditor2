@@ -32,6 +32,8 @@ const width = computed(() => Math.max(2, timeToPx(props.clip.duration, props.zoo
 const kind = computed(() => (props.clip.type === 'media' ? props.asset?.kind ?? 'missing' : props.clip.type));
 const sourceStart = computed(() => (props.clip.type === 'media' ? props.clip.sourceStart : 0));
 const label = computed(() => props.clip.name);
+/** Trim handles shrink on narrow clips so the middle stays grabbable for moving. */
+const trimWidth = computed(() => Math.min(8, width.value / 4) + 'px');
 
 /** Part of the clip that is on screen, in clip-local px. */
 const visible = computed(() => {
@@ -121,8 +123,8 @@ const kfMarks = computed(() => {
       <span>{{ label }}</span>
     </div>
     <span v-for="x in kfMarks" :key="x" class="kf" :style="{ left: x + 'px' }" />
-    <div class="trim start" title="Drag to trim" @pointerdown.stop="emit('trim', $event, 'start')" />
-    <div class="trim end" title="Drag to trim" @pointerdown.stop="emit('trim', $event, 'end')" />
+    <div class="trim start" :style="{ width: trimWidth }" title="Drag to trim" @pointerdown.stop="emit('trim', $event, 'start')" />
+    <div class="trim end" :style="{ width: trimWidth }" title="Drag to trim" @pointerdown.stop="emit('trim', $event, 'end')" />
   </div>
 </template>
 

@@ -15,6 +15,8 @@ export interface Shortcut {
   run: (editor: Editor, e: KeyboardEvent) => void;
   /** Also fire while a text field has focus (default false). */
   allowInInputs?: boolean;
+  /** Keep firing while the key is held (default false: one action per press). */
+  repeatable?: boolean;
 }
 
 export const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
@@ -81,6 +83,7 @@ export function handleShortcut(editor: Editor, e: KeyboardEvent): boolean {
     if (!s.keys.includes(key)) continue;
     if (typing && !s.allowInInputs) return false;
     e.preventDefault();
+    if (e.repeat && !s.repeatable) return true;
     s.run(editor, e);
     return true;
   }
@@ -92,17 +95,17 @@ export function handleShortcut(editor: Editor, e: KeyboardEvent): boolean {
 // ---------------------------------------------------------------------------
 
 registerShortcut({ id: 'play', keys: ['Space', 'k'], description: 'Play / pause', group: 'Playback', run: (ed) => ed.togglePlay() });
-registerShortcut({ id: 'frame-back', keys: ['ArrowLeft'], description: 'Previous frame', group: 'Playback', run: (ed) => ed.stepFrames(-1) });
-registerShortcut({ id: 'frame-fwd', keys: ['ArrowRight'], description: 'Next frame', group: 'Playback', run: (ed) => ed.stepFrames(1) });
-registerShortcut({ id: 'sec-back', keys: ['shift+ArrowLeft', 'j'], description: 'Back 1 second', group: 'Playback', run: (ed) => ed.seek(ed.time.value - 1000) });
-registerShortcut({ id: 'sec-fwd', keys: ['shift+ArrowRight', 'l'], description: 'Forward 1 second', group: 'Playback', run: (ed) => ed.seek(ed.time.value + 1000) });
-registerShortcut({ id: 'edge-prev', keys: ['ArrowUp'], description: 'Previous cut', group: 'Playback', run: (ed) => ed.jumpToEdge(-1) });
-registerShortcut({ id: 'edge-next', keys: ['ArrowDown'], description: 'Next cut', group: 'Playback', run: (ed) => ed.jumpToEdge(1) });
+registerShortcut({ id: 'frame-back', repeatable: true, keys: ['ArrowLeft'], description: 'Previous frame', group: 'Playback', run: (ed) => ed.stepFrames(-1) });
+registerShortcut({ id: 'frame-fwd', repeatable: true, keys: ['ArrowRight'], description: 'Next frame', group: 'Playback', run: (ed) => ed.stepFrames(1) });
+registerShortcut({ id: 'sec-back', repeatable: true, keys: ['shift+ArrowLeft', 'j'], description: 'Back 1 second', group: 'Playback', run: (ed) => ed.seek(ed.time.value - 1000) });
+registerShortcut({ id: 'sec-fwd', repeatable: true, keys: ['shift+ArrowRight', 'l'], description: 'Forward 1 second', group: 'Playback', run: (ed) => ed.seek(ed.time.value + 1000) });
+registerShortcut({ id: 'edge-prev', repeatable: true, keys: ['ArrowUp'], description: 'Previous cut', group: 'Playback', run: (ed) => ed.jumpToEdge(-1) });
+registerShortcut({ id: 'edge-next', repeatable: true, keys: ['ArrowDown'], description: 'Next cut', group: 'Playback', run: (ed) => ed.jumpToEdge(1) });
 registerShortcut({ id: 'home', keys: ['Home'], description: 'Go to start', group: 'Playback', run: (ed) => ed.seek(0) });
 registerShortcut({ id: 'end', keys: ['End'], description: 'Go to end', group: 'Playback', run: (ed) => ed.seek(ed.duration) });
 
-registerShortcut({ id: 'undo', keys: ['mod+z'], description: 'Undo', group: 'Editing', run: (ed) => ed.undo() });
-registerShortcut({ id: 'redo', keys: ['mod+shift+z', 'mod+y'], description: 'Redo', group: 'Editing', run: (ed) => ed.redo() });
+registerShortcut({ id: 'undo', repeatable: true, keys: ['mod+z'], description: 'Undo', group: 'Editing', run: (ed) => ed.undo() });
+registerShortcut({ id: 'redo', repeatable: true, keys: ['mod+shift+z', 'mod+y'], description: 'Redo', group: 'Editing', run: (ed) => ed.redo() });
 registerShortcut({ id: 'delete', keys: ['Delete', 'Backspace'], description: 'Delete selection', group: 'Editing', run: (ed) => ed.deleteSelection() });
 registerShortcut({ id: 'ripple-delete', keys: ['shift+Delete', 'shift+Backspace'], description: 'Ripple delete (close gap)', group: 'Editing', run: (ed) => ed.deleteSelection(true) });
 registerShortcut({ id: 'duplicate', keys: ['mod+d'], description: 'Duplicate', group: 'Editing', run: (ed) => ed.duplicateSelection() });
@@ -113,9 +116,14 @@ registerShortcut({ id: 'select-all', keys: ['mod+a'], description: 'Select all c
 registerShortcut({ id: 'deselect', keys: ['Escape'], description: 'Deselect', group: 'Editing', run: (ed) => ed.select([]) });
 registerShortcut({ id: 'text', keys: ['t'], description: 'Add text at playhead', group: 'Editing', run: (ed) => ed.addText() });
 
+registerShortcut({ id: 'nudge-left', repeatable: true, keys: ['alt+ArrowLeft', 'alt+shift+ArrowLeft'], description: 'Nudge selection left (Shift = 10px)', group: 'Editing', run: (ed, e) => ed.nudgeSelection(e.shiftKey ? -10 : -1, 0) });
+registerShortcut({ id: 'nudge-right', repeatable: true, keys: ['alt+ArrowRight', 'alt+shift+ArrowRight'], description: 'Nudge selection right (Shift = 10px)', group: 'Editing', run: (ed, e) => ed.nudgeSelection(e.shiftKey ? 10 : 1, 0) });
+registerShortcut({ id: 'nudge-up', repeatable: true, keys: ['alt+ArrowUp', 'alt+shift+ArrowUp'], description: 'Nudge selection up (Shift = 10px)', group: 'Editing', run: (ed, e) => ed.nudgeSelection(0, e.shiftKey ? -10 : -1) });
+registerShortcut({ id: 'nudge-down', repeatable: true, keys: ['alt+ArrowDown', 'alt+shift+ArrowDown'], description: 'Nudge selection down (Shift = 10px)', group: 'Editing', run: (ed, e) => ed.nudgeSelection(0, e.shiftKey ? 10 : 1) });
+
 registerShortcut({ id: 'split', keys: ['s', 'mod+b'], description: 'Split at playhead', group: 'Timeline', run: (ed) => ed.splitAtPlayhead() });
-registerShortcut({ id: 'zoom-in', keys: ['=', '+', 'mod+='], description: 'Zoom in', group: 'Timeline', run: (ed) => ed.setZoom(ed.zoom.value * 1.25) });
-registerShortcut({ id: 'zoom-out', keys: ['-', 'mod+-'], description: 'Zoom out', group: 'Timeline', run: (ed) => ed.setZoom(ed.zoom.value / 1.25) });
+registerShortcut({ id: 'zoom-in', repeatable: true, keys: ['=', '+', 'mod+='], description: 'Zoom in', group: 'Timeline', run: (ed) => ed.zoomBy(1.25) });
+registerShortcut({ id: 'zoom-out', repeatable: true, keys: ['-', 'mod+-'], description: 'Zoom out', group: 'Timeline', run: (ed) => ed.zoomBy(1 / 1.25) });
 registerShortcut({ id: 'snap', keys: ['n'], description: 'Toggle snapping', group: 'Timeline', run: (ed) => {
   ed.snapping.value = !ed.snapping.value;
   ed.toast(`Snapping ${ed.snapping.value ? 'on' : 'off'}`);

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
+import { onBeforeUnmount } from 'vue';
 import { AlignCenter, AlignLeft, AlignRight, Bold, Italic } from '@lucide/vue';
 import NumberField from '../../components/NumberField.vue';
 import { useEditor } from '../context';
@@ -7,7 +7,6 @@ import type { TextClip, TextStyle } from '../../../core/types';
 
 const props = defineProps<{ clip: TextClip }>();
 const editor = useEditor();
-const area = ref<HTMLTextAreaElement | null>(null);
 
 const FONTS = [
   { label: 'Inter / System', value: 'Inter, system-ui, sans-serif' },
@@ -18,6 +17,11 @@ const FONTS = [
   { label: 'Handwriting', value: '"Comic Sans MS", "Marker Felt", cursive' },
 ];
 
+/** Colour pickers preview live; the whole pick is one undo step (closed by `change`). */
+function liveStyle(patch: Partial<TextStyle>) {
+  if (!editor.inTransaction) editor.begin('Text color');
+  style(patch);
+}
 function style(patch: Partial<TextStyle>, label = 'Text style') {
   editor.updateClipField(props.clip.id, 'style', patch, label);
 }
@@ -35,15 +39,7 @@ function onBlur() {
   if (editor.inTransaction) editor.commit();
 }
 
-function focusText() {
-  void nextTick(() => {
-    area.value?.focus();
-    area.value?.select();
-  });
-}
-onMounted(() => window.addEventListener('ve:edit-text', focusText));
 onBeforeUnmount(() => {
-  window.removeEventListener('ve:edit-text', focusText);
   onBlur();
 });
 </script>
@@ -51,7 +47,7 @@ onBeforeUnmount(() => {
 <template>
   <div class="section">
     <span class="section-title">Text</span>
-    <textarea ref="area" class="input" rows="3" :value="clip.text" data-testid="text-input" @input="onText(($event.target as HTMLTextAreaElement).value)" @blur="onBlur" />
+    <textarea class="input" rows="3" :value="clip.text" data-testid="text-input" @input="onText(($event.target as HTMLTextAreaElement).value)" @blur="onBlur" />
     <select class="input" :value="clip.style.fontFamily" @change="style({ fontFamily: ($event.target as HTMLSelectElement).value })">
       <option v-for="f in FONTS" :key="f.value" :value="f.value">{{ f.label }}</option>
       <option v-if="!FONTS.some((f) => f.value === clip.style.fontFamily)" :value="clip.style.fontFamily">{{ clip.style.fontFamily }}</option>
@@ -67,8 +63,8 @@ onBeforeUnmount(() => {
       </div>
     </div>
     <div class="colors">
-      <label><input type="color" class="swatch" :value="clip.style.color" @change="style({ color: ($event.target as HTMLInputElement).value })" /> Fill</label>
-      <label><input type="color" class="swatch" :value="clip.style.strokeColor" @change="style({ strokeColor: ($event.target as HTMLInputElement).value })" /> Outline</label>
+      <label><input type="color" class="swatch" :value="clip.style.color" @input="liveStyle({ color: ($event.target as HTMLInputElement).value })" @change="editor.commit()" /> Fill</label>
+      <label><input type="color" class="swatch" :value="clip.style.strokeColor" @input="liveStyle({ strokeColor: ($event.target as HTMLInputElement).value })" @change="editor.commit()" /> Outline</label>
       <NumberField :model-value="clip.style.strokeWidth" label="W" :min="0" :max="50" @update:model-value="(v: number) => style({ strokeWidth: Math.round(v) })" />
     </div>
     <div class="colors">
@@ -76,7 +72,7 @@ onBeforeUnmount(() => {
         <input type="checkbox" :checked="!!clip.style.background" @change="style({ background: ($event.target as HTMLInputElement).checked ? 'rgba(0,0,0,0.6)' : '' })" />
         Background box
       </label>
-      <input v-if="clip.style.background" type="color" class="swatch" :value="clip.style.background.startsWith('#') ? clip.style.background : '#000000'" @change="style({ background: ($event.target as HTMLInputElement).value })" />
+      <input v-if="clip.style.background" type="color" class="swatch" :value="clip.style.background.startsWith('#') ? clip.style.background : '#000000'" @input="liveStyle({ background: ($event.target as HTMLInputElement).value })" @change="editor.commit()" />
     </div>
   </div>
 </template>

@@ -33,12 +33,19 @@ watch(display, (d) => {
   if (!editing.value) text.value = d;
 }, { immediate: true });
 
+const invalid = ref(false);
+function flashInvalid() {
+  invalid.value = true;
+  setTimeout(() => (invalid.value = false), 700);
+}
+
 const clampV = (v: number) => Math.min(props.max, Math.max(props.min, v));
 
 function commitText() {
   editing.value = false;
   const v = parseFloat(text.value);
   if (!Number.isNaN(v)) emit('update:modelValue', clampV(v / props.factor));
+  else if (text.value.trim() !== display.value) flashInvalid();
   text.value = display.value;
 }
 
@@ -82,7 +89,7 @@ function startScrub(e: PointerEvent) {
 </script>
 
 <template>
-  <label class="nf" :class="{ editing }">
+  <label class="nf" :class="{ editing, invalid }">
     <span v-if="label" class="lbl" title="Drag to adjust" @pointerdown="startScrub">{{ label }}</span>
     <input
       v-model="text"
@@ -110,6 +117,9 @@ function startScrub(e: PointerEvent) {
 .nf.editing,
 .nf:focus-within {
   border-color: var(--accent);
+}
+.nf.invalid {
+  border-color: var(--danger);
 }
 .lbl {
   padding: 0 4px 0 8px;

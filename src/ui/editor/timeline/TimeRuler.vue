@@ -5,7 +5,7 @@
  */
 import { onMounted, ref, watch } from 'vue';
 import { useEditor } from '../context';
-import { formatRulerLabel, pxToTime, rulerSteps, timeToPx } from '../../../core/timeline';
+import { formatRulerLabel, pxToTime, rulerSteps, snapToFrame, timeToPx } from '../../../core/timeline';
 
 const props = defineProps<{ height: number; zoom: number; scrollLeft: number; width: number; contentWidth: number }>();
 const editor = useEditor();
@@ -74,15 +74,18 @@ function onDown(e: PointerEvent) {
   const wasPlaying = editor.playing.value;
   if (wasPlaying) editor.pause();
   const rect = el.getBoundingClientRect();
-  const seek = (ev: PointerEvent) => editor.seek(pxToTime(Math.max(0, ev.clientX - rect.left + props.scrollLeft), props.zoom));
+  const seek = (ev: PointerEvent) =>
+    editor.seek(snapToFrame(pxToTime(Math.max(0, ev.clientX - rect.left + props.scrollLeft), props.zoom), editor.project.value.settings.fps), true);
   seek(e);
   const up = () => {
     el.removeEventListener('pointermove', seek);
     el.removeEventListener('pointerup', up);
+    el.removeEventListener('pointercancel', up);
     if (wasPlaying) editor.play();
   };
   el.addEventListener('pointermove', seek);
   el.addEventListener('pointerup', up);
+  el.addEventListener('pointercancel', up);
 }
 </script>
 
@@ -107,7 +110,7 @@ function onDown(e: PointerEvent) {
   position: absolute;
   top: 0;
   left: 0;
-  cursor: text;
+  cursor: pointer;
   touch-action: none;
 }
 </style>

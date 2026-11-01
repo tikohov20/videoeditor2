@@ -5,7 +5,7 @@
  * Rendering happens outside Vue: any relevant change schedules ONE draw on the next animation
  * frame. While playing, the editor's playback loop calls `renderNow` directly each frame.
  */
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { useEditor, ASSET_DRAG_TYPE } from '../context';
 import { buildScene, type SceneNode } from '../../../core/scene';
 import { renderScene } from '../../../engine/render/renderer';
@@ -23,8 +23,10 @@ import {
   type Point,
 } from '../../../core/geometry';
 import type { Transform } from '../../../core/types';
+import * as cmd from '../../../core/commands';
+import { dragExited, pointerDrag } from '../pointerDrag';
 import Transport from './Transport.vue';
-import { Upload } from '@lucide/vue';
+import { Minus, Plus, Upload } from '@lucide/vue';
 
 const editor = useEditor();
 const stage = ref<HTMLElement | null>(null);
@@ -35,7 +37,45 @@ const guides = shallowRef<Guide[]>([]);
 const dropActive = ref(false);
 
 const settings = computed(() => editor.project.value.settings);
-const view = computed(() => fitViewport(size.value.w, size.value.h, settings.value.width, settings.value.height, 16));
+const overlay = ref<SVGSVGElement | null>(null);
+
+// View zoom/pan, relative to fit-to-stage. Zooming out reaches handles of clips larger than the frame.
+const viewZoom = ref(1);
+const pan = ref({ x: 0, y: 0 });
+const view = computed(() => {
+  const fit = fitViewport(size.value.w, size.value.h, settings.value.width, settings.value.height, 16);
+  const scale = fit.scale * viewZoom.value;
+  return {
+    scale,
+    offsetX: (size.value.w - settings.value.width * scale) / 2 + pan.value.x,
+    offsetY: (size.value.h - settings.value.height * scale) / 2 + pan.value.y,
+  };
+});
+function setViewZoom(z: number, anchor = { x: size.value.w / 2, y: size.value.h / 2 }) {
+  const next = Math.min(4, Math.max(0.25, z));
+  const k = next / viewZoom.value;
+  const cx = size.value.w / 2;
+  const cy = size.value.h / 2;
+  pan.value = next === 1 ? { x: 0, y: 0 } : { x: (pan.value.x + cx - anchor.x) * k - cx + anchor.x, y: (pan.value.y + cy - anchor.y) * k - cy + anchor.y };
+  viewZoom.value = next;
+}
+function onStageWheel(e: WheelEvent) {
+  if (e.ctrlKey || e.metaKey) {
+    e.preventDefault();
+    const r = stage.value!.getBoundingClientRect();
+    setViewZoom(viewZoom.value * Math.exp(-e.deltaY * 0.0025), { x: e.clientX - r.left, y: e.clientY - r.top });
+  } else if (viewZoom.value !== 1) {
+    e.preventDefault();
+    pan.value = { x: pan.value.x - e.deltaX, y: pan.value.y - e.deltaY };
+  }
+}
+
+/** The very end of the timeline is past every clip: hold the last frame rather than going black. */
+function sceneTime(t: number): number {
+  const dur = editor.duration;
+  return dur > 0 && Math.abs(t - dur) < 0.5 ? Math.max(0, dur - editor.frameMs / 2) : t;
+}
+const editingTextId = ref<string | null>(null);
 
 // ---------------------------------------------------------------------------
 // Rendering
@@ -52,14 +92,17 @@ function draw() {
   const v = view.value;
   const p = editor.project.value;
   const t = editor.time.value;
-  const W = Math.max(1, Math.round(p.settings.width * v.scale * dpr.value));
-  const H = Math.max(1, Math.round(p.settings.height * v.scale * dpr.value));
+  // Backing store is capped so high view zoom doesn't allocate huge canvases.
+  const renderScale = Math.min(v.scale * dpr.value, 2);
+  const W = Math.max(1, Math.round(p.settings.width * renderScale));
+  const H = Math.max(1, Math.round(p.settings.height * renderScale));
   if (c.width !== W || c.height !== H) {
     c.width = W;
     c.height = H;
   }
-  const nodes = buildScene(p, t);
-  renderScene(ctx, p.settings, nodes, (n) => editor.media.frameFor(n), { scale: (v.scale * dpr.value) });
+  const nodes = buildScene(p, sceneTime(t));
+  const visible = editingTextId.value ? nodes.filter((n) => n.clip.id !== editingTextId.value) : nodes;
+  renderScene(ctx, p.settings, visible, (n) => editor.media.frameFor(n), { scale: renderScale });
   if (!editor.playing.value) {
     // Decode exact frames for the paused playhead, then redraw once they are ready.
     const key = `${t}|${nodes.map((n) => n.clip.id + ':' + n.sourceTime).join(',')}`;
@@ -77,7 +120,7 @@ function invalidate() {
 }
 
 watch(
-  [editor.project, editor.time, editor.mediaVersion, view, dpr],
+  [editor.project, editor.time, editor.mediaVersion, view, dpr, editingTextId],
   () => {
     if (!editor.playing.value) invalidate();
   },
@@ -112,14 +155,15 @@ onBeforeUnmount(() => {
 // Overlay (selection, handles) — screen coordinates
 // ---------------------------------------------------------------------------
 
-const nodesNow = computed<SceneNode[]>(() => buildScene(editor.project.value, editor.slowTime.value));
+const nodesNow = computed<SceneNode[]>(() => buildScene(editor.project.value, sceneTime(editor.slowTime.value)));
 /** Live transform while dragging (avoids waiting for slowTime). */
 const selectedNodes = computed(() => {
   void editor.time.value;
   const sel = new Set(editor.selection.value);
-  return buildScene(editor.project.value, editor.time.value).filter((n) => sel.has(n.clip.id));
+  return buildScene(editor.project.value, sceneTime(editor.time.value)).filter((n) => sel.has(n.clip.id));
 });
 
+const isLockedNode = (n: SceneNode) => cmd.isClipLocked(editor.project.value, n.clip);
 const toScreen = (p: Point): Point => ({ x: p.x * view.value.scale, y: p.y * view.value.scale });
 
 function outline(t: Transform) {
@@ -164,7 +208,7 @@ function eventToProject(e: PointerEvent | MouseEvent | DragEvent): Point {
 }
 
 function pickNode(p: Point): SceneNode | null {
-  const nodes = buildScene(editor.project.value, editor.time.value);
+  const nodes = buildScene(editor.project.value, sceneTime(editor.time.value));
   const locked = new Set(editor.project.value.tracks.filter((t) => t.locked).map((t) => t.id));
   // Prefer already-selected clip under the cursor, so overlapping clips stay draggable.
   const sel = new Set(editor.selection.value);
@@ -172,22 +216,18 @@ function pickNode(p: Point): SceneNode | null {
   return hits.reverse().sort((a, b) => Number(sel.has(b.clip.id)) - Number(sel.has(a.clip.id)))[0] ?? null;
 }
 
-function drag(e: PointerEvent, label: string, onMove: (ev: PointerEvent) => void) {
-  const el = e.currentTarget as HTMLElement;
-  el.setPointerCapture(e.pointerId);
-  editor.begin(label);
-  const move = (ev: PointerEvent) => onMove(ev);
-  const end = (ev: PointerEvent) => {
-    el.removeEventListener('pointermove', move);
-    el.removeEventListener('pointerup', end);
-    el.removeEventListener('pointercancel', end);
-    guides.value = [];
-    if (ev.type === 'pointercancel') editor.cancel();
-    else editor.commit();
-  };
-  el.addEventListener('pointermove', move);
-  el.addEventListener('pointerup', end);
-  el.addEventListener('pointercancel', end);
+function drag(e: PointerEvent, label: string, onMove: (ev: PointerEvent) => void, threshold = 0, onClick?: () => void) {
+  pointerDrag(e, overlay.value!, {
+    threshold,
+    onStart: () => editor.begin(label),
+    onMove,
+    onClick,
+    onFinish(cancelled) {
+      guides.value = [];
+      if (cancelled) editor.cancel();
+      else editor.commit();
+    },
+  });
 }
 
 function onPointerDown(e: PointerEvent) {
@@ -204,34 +244,47 @@ function onPointerDown(e: PointerEvent) {
     editor.toggleSelect(id);
     return;
   }
+  const inMulti = editor.selection.value.length > 1 && editor.selection.value.includes(id);
   if (!editor.selection.value.includes(id)) editor.select([id]);
   const start = node.transform;
-  const others = buildScene(editor.project.value, editor.time.value)
-    .filter((n) => n.clip.id !== id)
-    .map((n) => n.transform);
-  const lines = collectSnapLines(settings.value, others);
-  let moved = false;
-  drag(e, 'Move', (ev) => {
-    const q = eventToProject(ev);
-    const dx = q.x - p.x;
-    const dy = q.y - p.y;
-    if (!moved && Math.hypot(dx * view.value.scale, dy * view.value.scale) < 3) return;
-    moved = true;
-    let x = start.x + dx;
-    let y = start.y + dy;
-    if (!ev.altKey) {
-      const s = snapPosition({ ...start, x, y }, lines, 6 / view.value.scale);
-      x = s.x;
-      y = s.y;
-      guides.value = s.guides;
-    } else guides.value = [];
-    if (ev.shiftKey) {
-      // Constrain to the dominant axis.
-      if (Math.abs(dx) > Math.abs(dy)) y = start.y;
-      else x = start.x;
-    }
-    editor.setTransform(id, { x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10 });
-  });
+  const scene = buildScene(editor.project.value, sceneTime(editor.time.value));
+  const sel = new Set(editor.selection.value);
+  // Everything selected and visible moves together, keeping relative positions.
+  const moving = scene.filter((n) => sel.has(n.clip.id) && !isLockedNode(n));
+  const lines = collectSnapLines(settings.value, scene.filter((n) => !sel.has(n.clip.id)).map((n) => n.transform));
+  drag(
+    e,
+    'Move',
+    (ev) => {
+      const q = eventToProject(ev);
+      const dx = q.x - p.x;
+      const dy = q.y - p.y;
+      let x = start.x + dx;
+      let y = start.y + dy;
+      if (!ev.altKey) {
+        const s = snapPosition({ ...start, x, y }, lines, 6 / view.value.scale);
+        x = s.x;
+        y = s.y;
+        guides.value = s.guides;
+      } else guides.value = [];
+      if (ev.shiftKey) {
+        // Constrain to the dominant axis.
+        if (Math.abs(dx) > Math.abs(dy)) y = start.y;
+        else x = start.x;
+      }
+      for (const n of moving) {
+        editor.setTransform(n.clip.id, {
+          x: Math.round((n.transform.x + x - start.x) * 10) / 10,
+          y: Math.round((n.transform.y + y - start.y) * 10) / 10,
+        });
+      }
+    },
+    3,
+    () => {
+      // Plain click on a clip within a multi-selection: select just it.
+      if (inMulti) editor.select([id]);
+    },
+  );
 }
 
 function onHandleDown(e: PointerEvent, node: SceneNode, handle: Handle) {
@@ -257,8 +310,57 @@ function onDblClick(e: MouseEvent) {
   const node = pickNode(eventToProject(e));
   if (node?.clip.type === 'text') {
     editor.select([node.clip.id]);
-    window.dispatchEvent(new CustomEvent('ve:edit-text'));
+    startTextEdit(node.clip.id);
   }
+}
+
+// ---- inline text editing ----
+const textEditor = ref<HTMLTextAreaElement | null>(null);
+const editingClip = computed(() => {
+  const c = editingTextId.value ? editor.project.value.clips[editingTextId.value] : null;
+  return c?.type === 'text' ? c : null;
+});
+const textEditorStyle = computed(() => {
+  const c = editingClip.value;
+  if (!c) return {};
+  const t = buildScene(editor.project.value, sceneTime(editor.time.value)).find((n) => n.clip.id === c.id)?.transform ?? c.transform;
+  const s = c.style;
+  const k = view.value.scale;
+  return {
+    left: t.x * k + 'px',
+    top: t.y * k + 'px',
+    width: t.width * t.scale * k + 'px',
+    transform: `translate(-50%, -50%) rotate(${t.rotation}deg)`,
+    font: `${s.italic ? 'italic ' : ''}${s.fontWeight} ${s.fontSize * k}px/${s.lineHeight} ${s.fontFamily}`,
+    color: s.color,
+    textAlign: s.align,
+  };
+});
+function fitTextEditor() {
+  const a = textEditor.value;
+  if (!a) return;
+  a.style.height = 'auto';
+  a.style.height = a.scrollHeight + 'px';
+}
+function startTextEdit(id: string) {
+  editor.begin('Edit text');
+  editingTextId.value = id;
+  void nextTick(() => {
+    textEditor.value?.focus();
+    textEditor.value?.select();
+    fitTextEditor();
+  });
+}
+function onTextEditorInput(e: Event) {
+  const v = (e.target as HTMLTextAreaElement).value;
+  editor.updateClip(editingTextId.value!, { text: v, name: v.split('\n')[0].slice(0, 32) || 'Text' });
+  fitTextEditor();
+}
+function endTextEdit(cancelled: boolean) {
+  if (!editingTextId.value) return;
+  editingTextId.value = null;
+  if (cancelled) editor.cancel();
+  else editor.commit();
 }
 
 // Drop assets from the media panel onto the canvas.
@@ -282,19 +384,24 @@ async function onDrop(e: DragEvent) {
   }
 }
 
+// A cancelled or outside drop fires no `drop` here, only the source's dragend.
+watch(editor.draggedAsset, (id) => {
+  if (!id) dropActive.value = false;
+});
+
 const isEmpty = computed(() => Object.keys(editor.project.value.clips).length === 0);
 const handleSize = 9;
 </script>
 
 <template>
   <section class="viewer-wrap">
-    <div ref="stage" class="stage" :class="{ drop: dropActive }" @dragover="onDragOver" @dragleave.self="dropActive = false" @drop.prevent="onDrop">
+    <div ref="stage" class="stage" :class="{ drop: dropActive }" @wheel="onStageWheel" @pointerdown.self="editor.select([])" @dragover="onDragOver" @dragleave="dragExited($event) && (dropActive = false)" @drop.prevent="onDrop">
       <div
         class="frame"
         :style="{ left: view.offsetX + 'px', top: view.offsetY + 'px', width: settings.width * view.scale + 'px', height: settings.height * view.scale + 'px' }"
       >
         <canvas ref="canvas" class="canvas" data-testid="viewer-canvas" />
-        <svg class="overlay" :width="settings.width * view.scale" :height="settings.height * view.scale" @pointerdown="onPointerDown" @dblclick="onDblClick">
+        <svg ref="overlay" class="overlay" :width="settings.width * view.scale" :height="settings.height * view.scale" @pointerdown="onPointerDown" @dblclick="onDblClick">
           <rect class="hit" x="0" y="0" width="100%" height="100%" />
           <template v-for="g in guides" :key="g.axis + g.pos">
             <line v-if="g.axis === 'x'" class="guide" :x1="g.pos * view.scale" :x2="g.pos * view.scale" y1="0" y2="100%" />
@@ -302,7 +409,7 @@ const handleSize = 9;
           </template>
           <template v-for="n in selectedNodes" :key="n.clip.id">
             <polygon class="sel" :points="outline(n.transform)" />
-            <template v-if="selectedNodes.length === 1">
+            <template v-if="selectedNodes.length === 1 && !isLockedNode(n) && !editingTextId">
               <line class="rot-line" :x1="handlePoints(n.transform).top.x" :y1="handlePoints(n.transform).top.y" :x2="handlePoints(n.transform).rotate.x" :y2="handlePoints(n.transform).rotate.y" />
               <circle
                 class="handle rot"
@@ -331,6 +438,25 @@ const handleSize = 9;
             <polygon v-for="n in nodesNow.filter((x) => !editor.selection.value.includes(x.clip.id))" :key="'o' + n.clip.id" class="ghost" :points="outline(n.transform)" />
           </template>
         </svg>
+        <textarea
+          v-if="editingClip"
+          ref="textEditor"
+          class="text-editor"
+          data-testid="inline-text"
+          rows="1"
+          :style="textEditorStyle"
+          :value="editingClip.text"
+          @input="onTextEditorInput"
+          @blur="endTextEdit(false)"
+          @keydown.esc.stop.prevent="endTextEdit(true)"
+          @keydown.enter.meta.prevent="endTextEdit(false)"
+          @keydown.enter.ctrl.prevent="endTextEdit(false)"
+        />
+      </div>
+      <div class="view-zoom" data-testid="view-zoom">
+        <button class="icon-btn sm" title="Zoom preview out" @click="setViewZoom(viewZoom / 1.25)"><Minus :size="13" /></button>
+        <button class="pct" title="Fit preview" data-testid="view-fit" @click="setViewZoom(1)">{{ viewZoom === 1 ? 'Fit' : Math.round(viewZoom * 100) + '%' }}</button>
+        <button class="icon-btn sm" title="Zoom preview in" @click="setViewZoom(viewZoom * 1.25)"><Plus :size="13" /></button>
       </div>
       <div v-if="isEmpty" class="empty">
         <Upload :size="26" />
@@ -407,6 +533,35 @@ const handleSize = 9;
   stroke: #ff4fd8;
   stroke-width: 1;
   pointer-events: none;
+}
+.text-editor {
+  position: absolute;
+  padding: 0;
+  border: none;
+  outline: 1px solid var(--accent);
+  background: rgba(0, 0, 0, 0.25);
+  resize: none;
+  overflow: hidden;
+  z-index: 2;
+}
+.view-zoom {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 6px;
+  background: rgba(10, 11, 14, 0.8);
+  z-index: 3;
+}
+.view-zoom .pct {
+  min-width: 40px;
+  border: none;
+  background: transparent;
+  color: var(--text-1);
+  font-size: 11px;
 }
 .empty {
   position: absolute;
