@@ -1,14 +1,13 @@
 <script setup lang="ts">
-import { CanvasItems } from "@/types.ts";
+import { Tracks } from "@/types.ts";
 import { nextTick, onBeforeUnmount, onMounted, ref, toRefs, watch } from "vue";
 import { useLayoutStore } from "@/store/layout/layoutStore.ts";
-import { number } from "mathjs";
 import Action from "@/views/Tracks/Actions/Action.vue";
 
 const layoutStore = useLayoutStore();
 
 interface Props {
-  tracks: CanvasItems,
+  tracks: Tracks,
 }
 
 const props = defineProps<Props>();
@@ -16,7 +15,7 @@ const { tracks } = toRefs(props);
 
 const tracksElement = ref<HTMLElement[] | null>(null);
 
-const observers = new Map<number, ResizeObserver>();
+const observers = new Map<string, ResizeObserver>();
 
 function stopObservers() {
   observers.forEach(observer => {
@@ -37,9 +36,13 @@ async function refreshObservers() {
       const entry = entries[0];
       if (!(entry.target instanceof HTMLElement)) return;
 
-      layoutStore.setLayerTrackHeight(number(entry.target.dataset.trackId), entry.contentRect.height)
+      const trackId = entry.target.dataset.trackId;
+      if (!trackId) return;
+
+      layoutStore.setLayerTrackHeight(trackId, entry.contentRect.height)
     });
-    const trackId = number(element.dataset.trackId);
+    const trackId = element.dataset.trackId;
+    if (!trackId) return;
 
     observer.observe(element);
     observers.set(trackId, observer);

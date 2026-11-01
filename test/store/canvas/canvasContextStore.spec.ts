@@ -6,6 +6,7 @@ import { useCanvasItemsStore } from "@/store/canvasItemsStore.ts";
 import { useTimeStore } from "@/store/timeStore.ts";
 import { createCanvasItem } from "../../helpers/canvasItem";
 import { installCanvasContextStub } from "../../helpers/canvasContext";
+import { useTrackStore } from "@/store/trackStore.ts";
 
 const renderTimestampMock = vi.hoisted(() => vi.fn());
 
@@ -51,6 +52,24 @@ describe("canvas context store", () => {
         context.setup(canvas);
         await context.renderCanvas();
         expect(renderTimestampMock).toHaveBeenCalledWith(canvas, context.context, 267, [item]);
+    });
+    it("renders canvas items in timeline track stacking order", async () => {
+        const context = useCanvasContextStore();
+        const canvasItems = useCanvasItemsStore();
+        const trackStore = useTrackStore();
+        const top = createCanvasItem({ id: 1 });
+        const bottom = createCanvasItem({ id: 2 });
+        const canvas = document.createElement("canvas");
+
+        canvasItems.addCanvasItem(bottom);
+        canvasItems.addCanvasItem(top);
+        trackStore.createTrack({ name: "Top", itemIds: [top.id] });
+        trackStore.createTrack({ name: "Bottom", itemIds: [bottom.id] });
+        context.setup(canvas);
+
+        await context.renderCanvas();
+
+        expect(renderTimestampMock).toHaveBeenCalledWith(canvas, context.context, 0, [top, bottom]);
     });
     it("render watchers respond to time and item changes", async () => {
         const context = useCanvasContextStore();

@@ -88,6 +88,25 @@ describe("canvas items store", () => {
             f: 55,
         }));
     });
+    it("sets exactly one active item and clears active state", () => {
+        const store = useCanvasItemsStore();
+        const first = createCanvasItem({ id: 1, isActive: true });
+        const second = createCanvasItem({ id: 2 });
+
+        store.addCanvasItem(first);
+        store.addCanvasItem(second);
+
+        const activeItem = store.setActiveCanvasItem(second.id);
+
+        expect(activeItem?.id).toBe(second.id);
+        expect(first.isActive).toBe(false);
+        expect(second.isActive).toBe(true);
+
+        store.clearActiveCanvasItem();
+
+        expect(first.isActive).toBe(false);
+        expect(second.isActive).toBe(false);
+    });
     // TODO check if we have this usecase and delete.
     if(0)
     it("moves an item without recomputing non-DOMMatrix matrix values", () => {

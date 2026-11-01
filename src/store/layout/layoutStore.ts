@@ -4,6 +4,7 @@ import { CanvasItemId } from "@/types.ts";
 import environment from "@/environment.ts";
 
 export const DEFAULT_LAYER_TRACK_HEIGHT = 0;
+type TrackLayoutId = CanvasItemId | string;
 
 export const useLayoutStore = defineStore('layoutStore', () => {
     const canvasData = reactive({
@@ -11,12 +12,12 @@ export const useLayoutStore = defineStore('layoutStore', () => {
         height: environment.canvasDefaultHeight,
     })
 
-    const layerTrackHeight = ref<{ [key: number]: number }>({});
+    const layerTrackHeight = ref<Record<string, number>>({});
 
-    const getLayerTrackHeight = (id: CanvasItemId): number => {
+    const getLayerTrackHeight = (id: TrackLayoutId): number => {
         return layerTrackHeight.value[id] ?? DEFAULT_LAYER_TRACK_HEIGHT;
     }
-    const setLayerTrackHeight = (id: CanvasItemId, height: number) => {
+    const setLayerTrackHeight = (id: TrackLayoutId, height: number) => {
         layerTrackHeight.value[id] = height;
     }
     const setCanvasSize = (width: number, height: number) => {

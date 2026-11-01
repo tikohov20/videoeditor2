@@ -3,13 +3,13 @@ import Ruler from "./Ruler.vue";
 import MediaTracks from "./MediaTracks/MediaTracks.vue";
 import Indicator from "./Indicator.vue";
 import { computed } from "vue";
-import { TrackItems } from "../types.ts";
+import { Tracks } from "../types.ts";
 import { useCanvasItemsStore } from "../store/canvasItemsStore.ts";
 import { useTimeStore } from "../store/timeStore.ts";
 import { useCanvasUtilsStore } from "../store/canvas/canvasUtilsStore.ts";
 
 interface Props {
-  tracks: TrackItems,
+  tracks: Tracks,
 }
 
 const state = useCanvasItemsStore();
@@ -25,17 +25,28 @@ const indicatorOffset = computed({
     timeStore.setTimeStampByPixels(value);
   }
 });
+
+function handleTimelineClick(event: MouseEvent) {
+  const target = event.target;
+
+  if (target instanceof Element && target.closest(".media-track-clip")) {
+    return;
+  }
+
+  canvasUtilsStore.clearActiveCanvasItem();
+}
 </script>
 
 <template>
-  <div class="timeline">
+  <div class="timeline" @click="handleTimelineClick">
     <Ruler />
     <Indicator v-model="indicatorOffset" />
     <MediaTracks
         :canvasItems="state.canvasItems"
         :tracks="tracks"
         @resizeTrackItem="(id, edge, deltaMs) => canvasUtilsStore.resizeTrackItem(id, edge, deltaMs)"
-        @moveTrackItem="(id, startMs) => canvasUtilsStore.moveTrackItem(id, startMs)"
+        @moveTrackItem="(id, startMs, targetTrackId) => canvasUtilsStore.moveTrackItem(id, startMs, targetTrackId)"
+        @selectTrackItem="(id) => canvasUtilsStore.setActiveCanvasItem(id)"
     />
   </div>
 </template>

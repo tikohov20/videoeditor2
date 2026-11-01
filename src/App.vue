@@ -49,7 +49,7 @@ async function handleUpload(file: File) {
 function exportCanvasMP4() {
   exportCanvas(
     canvasContextStore.canvas as HTMLCanvasElement,
-    canvasItems.value,
+    trackStore.getCanvasItemsInRenderOrder(canvasItems.value),
     0,
     4000,
     timeStore.fps,

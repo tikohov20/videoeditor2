@@ -1,21 +1,16 @@
 <script setup lang="ts">
-import { computed } from "vue";
 import { storeToRefs } from "pinia";
 
 import TimeLine from "../../components/TimeLine.vue";
-import { useCanvasItemsStore } from "../../store/canvasItemsStore.ts";
+import { useTrackStore } from "@/store/trackStore.ts";
 
-const canvasItemsStore = useCanvasItemsStore();
-const { canvasItems } = storeToRefs(canvasItemsStore);
-
-const trackItems = computed(() => {
-  return canvasItems.value.map(item => item.preview)
-});
+const trackStore = useTrackStore();
+const { trackList } = storeToRefs(trackStore);
 </script>
 
 <template>
   <div class="timeline-container">
-    <TimeLine :tracks="trackItems"/>
+    <TimeLine :tracks="trackList"/>
   </div>
 </template>
 

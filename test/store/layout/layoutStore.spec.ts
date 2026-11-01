@@ -27,9 +27,11 @@ describe("layout store", () => {
         const layout = useLayoutStore();
 
         layout.setLayerTrackHeight(4, 72);
+        layout.setLayerTrackHeight("track-1", 96);
         layout.setCanvasSize(1280, 720);
 
         expect(layout.getLayerTrackHeight(4)).toBe(72);
+        expect(layout.getLayerTrackHeight("track-1")).toBe(96);
         expect(layout.canvasData).toEqual({ width: 1280, height: 720 });
     });
 });

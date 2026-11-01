@@ -3,6 +3,7 @@ import { ref, watch } from "vue";
 import { renderTimestamp } from "@/lib/renderer";
 import { useTimeStore } from "../timeStore.ts";
 import { useCanvasItemsStore } from "../canvasItemsStore.ts";
+import { useTrackStore } from "@/store/trackStore.ts";
 
 function createOffscreenCanvas(width: number, height: number) {
     if (OffscreenCanvas) {
@@ -17,9 +18,11 @@ function createOffscreenCanvas(width: number, height: number) {
 export const useCanvasContextStore = defineStore('canvas/canvasContextStore', () => {
     const timeStore = useTimeStore();
     const canvasItemsStore = useCanvasItemsStore();
+    const trackStore = useTrackStore();
     const allowRendering = ref(true);
     const { timeStamp} = storeToRefs(timeStore);
     const { canvasItems } = storeToRefs(canvasItemsStore);
+    const { tracks } = storeToRefs(trackStore);
 
     const canvas = ref<HTMLCanvasElement | null>(null);
     const context = ref<CanvasRenderingContext2D | null>(null);
@@ -42,7 +45,12 @@ export const useCanvasContextStore = defineStore('canvas/canvasContextStore', ()
 
     async function renderCanvas() {
         if (!canvas.value || !context.value || !allowRendering.value) return
-        await renderTimestamp(canvas.value, context.value, timeStore.timeStamp, canvasItemsStore.canvasItems);
+        await renderTimestamp(
+            canvas.value,
+            context.value,
+            timeStore.timeStamp,
+            trackStore.getCanvasItemsInRenderOrder(canvasItemsStore.canvasItems),
+        );
     }
 
     function initRenderWatchers() {
@@ -50,6 +58,11 @@ export const useCanvasContextStore = defineStore('canvas/canvasContextStore', ()
             renderCanvas();
         });
         watch(canvasItems, () => {
+            renderCanvas();
+        }, {
+            deep: true
+        });
+        watch(tracks, () => {
             renderCanvas();
         }, {
             deep: true

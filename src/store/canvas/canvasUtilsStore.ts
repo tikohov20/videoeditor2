@@ -1,7 +1,7 @@
 import { defineStore, storeToRefs } from "pinia";
 import { useCanvasItemsStore } from "../canvasItemsStore.ts";
 import { Ref, ref } from "vue";
-import { CanvasItem, CanvasItemAction } from "@/types.ts";
+import { CanvasItem, CanvasItemAction, CanvasItemId } from "@/types.ts";
 import { inverseMatrix } from "@/lib/shared/helpers.ts";
 import { stickCanvasItemToImportantPositions } from "./utils.ts";
 import { useSettingsStore } from "@/store/settingsStore.ts";
@@ -9,7 +9,9 @@ import { useTimeStore } from "@/store/timeStore.ts";
 import { handleKeyframes } from "@/lib/keyframes";
 import { useCanvasContextStore } from "@/store/canvas/canvasContextStore.ts";
 import { moveClip, trimClip } from "@/lib/timeline";
-import type { TrimEdge } from "@/lib/timeline";
+import type { ClipTiming, TrimEdge } from "@/lib/timeline";
+import { useTrackStore } from "@/store/trackStore.ts";
+import { frameToTimeMs } from "@/lib/time";
 
 //TODO don't like the name...
 export const useCanvasUtilsStore = defineStore('canvasUtilsStore', () => {
@@ -17,6 +19,7 @@ export const useCanvasUtilsStore = defineStore('canvasUtilsStore', () => {
     const canvasContextStore= useCanvasContextStore();
     const settingsStore = useSettingsStore();
     const timeStore = useTimeStore();
+    const trackStore = useTrackStore();
 
     const { canvasItems } = storeToRefs(canvasItemsStore);
     const { magnetise } = storeToRefs(settingsStore);
@@ -47,32 +50,40 @@ export const useCanvasUtilsStore = defineStore('canvasUtilsStore', () => {
         let clickedElement = null;
 
         if (activeItem.value !== null) {
-            //Probably should store the id of active element and not store that the element is active in the element itself ( so we can avoid potential double active elements )
-            activeItem.value.isActive = false;
             actionType = getActionType(activeItem.value, x, y);
             if (actionType !== CanvasItemAction.DRAG) {
-                activeItem.value.isActive = true;
+                setActiveCanvasItem(activeItem.value.id);
                 return { clickedItem: activeItem, actionType, cursor: getCursorFromActionType(actionType) }
             }
         }
         clickedElement = findItemAtCoordinates(x, y, timeStamp.value);
 
         if (!clickedElement) {
-            activeItem.value = null;
+            clearActiveCanvasItem();
             return { clickedItem: activeItem, actionType, cursor: getCursorFromActionType(actionType) };
         }
 
-        activeItem.value = clickedElement;
-        activeItem.value.isActive = true;
+        setActiveCanvasItem(clickedElement.id);
 
         return { clickedItem: activeItem, actionType, cursor: getCursorFromActionType(actionType) };
     }
 
+    function setActiveCanvasItem(id: CanvasItemId) {
+        activeItem.value = canvasItemsStore.setActiveCanvasItem(id) ?? null;
+        return activeItem.value;
+    }
+
+    function clearActiveCanvasItem() {
+        canvasItemsStore.clearActiveCanvasItem();
+        activeItem.value = null;
+    }
+
     function findItemAtCoordinates(x: number, y: number, timeStamp = 0) {
-        // first element of array is on top of the canvas
+        // The first item is the visual top-most item.
         let x1, y1 = 0;
-        for (let i = 0; i < canvasItems.value.length; i++) {
-            const item: CanvasItem = canvasItems.value[i];
+        const orderedItems = trackStore.getCanvasItemsInRenderOrder(canvasItems.value);
+        for (let i = 0; i < orderedItems.length; i++) {
+            const item: CanvasItem = orderedItems[i];
             const localItem = { ...item };
             if (!item.isVisible) continue;
             if (item.isHidden) continue;
@@ -220,16 +231,58 @@ export const useCanvasUtilsStore = defineStore('canvasUtilsStore', () => {
         canvasItemMouseMoveData.value = getDefaultCanvasItemMouseMoveData();
     }
 
-    function moveTrackItem(id: number, startMs: number): CanvasItem {
+    function getMinimumFrameDurationMs() {
+        return frameToTimeMs(1, timeStore.fps);
+    }
+
+    function snapClipTimingToFrames(timing: ClipTiming): ClipTiming {
+        const startMs = timeStore.snapTimeStamp(timing.startMs);
+        const endMs = Math.max(
+            startMs + getMinimumFrameDurationMs(),
+            timeStore.snapTimeStamp(timing.startMs + timing.durationMs),
+        );
+
+        return {
+            startMs,
+            durationMs: endMs - startMs,
+        };
+    }
+
+    function moveTrackItem(id: number, startMs: number, targetTrackId?: string): CanvasItem {
         const canvasItem = canvasItemsStore.canvasItem(id)
         if (!canvasItem) throw new Error('Item not found');
-        const timing = moveClip({
+        const fallbackTiming = snapClipTimingToFrames({
             startMs: canvasItem.start,
             durationMs: canvasItem.duration,
-        }, timeStore.snapTimeStamp(startMs));
+        });
+        let timing = snapClipTimingToFrames(moveClip(fallbackTiming, startMs));
+        const currentTrackId = trackStore.getTrackIdForItem(id);
+        const validationTrackId = targetTrackId ?? currentTrackId;
+
+        if (validationTrackId) {
+            timing = snapClipTimingToFrames(trackStore.resolveMoveTiming(
+                validationTrackId,
+                id,
+                timing,
+                canvasItems.value,
+                fallbackTiming,
+            ));
+
+            if (!trackStore.canPlaceItem(validationTrackId, id, timing, canvasItems.value)) {
+                return canvasItem;
+            }
+        }
+        if (targetTrackId && targetTrackId !== currentTrackId) {
+            const moved = trackStore.moveItemToTrack(id, targetTrackId, canvasItems.value, timing);
+
+            if (!moved) {
+                return canvasItem;
+            }
+        }
         canvasItem.preview.start = timing.startMs;
         canvasItem.preview.id = Math.random();
         canvasItem.start = timing.startMs;
+        canvasItem.duration = timing.durationMs;
         canvasContextStore.renderCanvas();
         return canvasItem;
     }
@@ -239,10 +292,32 @@ export const useCanvasUtilsStore = defineStore('canvasUtilsStore', () => {
 
         if (!canvasItem) throw new Error('Item not found');
 
-        const timing = trimClip({
+        const fallbackTiming = snapClipTimingToFrames({
             startMs: canvasItem.start,
             durationMs: canvasItem.duration,
-        }, edge, timeStore.snapTimeDelta(deltaMs));
+        });
+        let timing = snapClipTimingToFrames(trimClip(
+            fallbackTiming,
+            edge,
+            timeStore.snapTimeDelta(deltaMs),
+            { minDurationMs: getMinimumFrameDurationMs() },
+        ));
+        const currentTrackId = trackStore.getTrackIdForItem(id);
+
+        if (currentTrackId) {
+            timing = snapClipTimingToFrames(trackStore.resolveTrimTiming(
+                currentTrackId,
+                id,
+                timing,
+                edge,
+                canvasItems.value,
+                fallbackTiming,
+            ));
+
+            if (!trackStore.canPlaceItem(currentTrackId, id, timing, canvasItems.value)) {
+                return canvasItem;
+            }
+        }
 
         canvasItem.start = timing.startMs;
         canvasItem.duration = timing.durationMs;
@@ -274,6 +349,8 @@ export const useCanvasUtilsStore = defineStore('canvasUtilsStore', () => {
         resetCanvasItemMouseMoveAction,
         initCanvasItemMouseMoveAction,
         moveTrackItem,
-        resizeTrackItem
+        resizeTrackItem,
+        setActiveCanvasItem,
+        clearActiveCanvasItem
     }
 })

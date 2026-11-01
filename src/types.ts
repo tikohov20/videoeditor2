@@ -7,6 +7,14 @@ export interface CanvasItems extends RenderItems{}
 
 export type CanvasItemId = RenderItemId;
 
+export interface Track {
+    id: string;
+    name: string;
+    itemIds: CanvasItemId[];
+}
+
+export interface Tracks extends Array<Track>{}
+
 export enum CanvasItemAction {
     RESIZE_TOP_LEFT = 'resize_top_left',
     RESIZE_TOP_RIGHT = 'resize_top_right',

@@ -114,6 +114,24 @@ export const useCanvasItemsStore = defineStore('canvasItems', {
 
             return canvasItem;
         },
+        setActiveCanvasItem(id: CanvasItemId) {
+            let activeCanvasItem: CanvasItem | undefined;
+
+            this.canvasItems.forEach((canvasItem) => {
+                const isActive = canvasItem.id === id;
+                canvasItem.isActive = isActive;
+                if (isActive) {
+                    activeCanvasItem = canvasItem;
+                }
+            });
+
+            return activeCanvasItem;
+        },
+        clearActiveCanvasItem() {
+            this.canvasItems.forEach((canvasItem) => {
+                canvasItem.isActive = false;
+            });
+        },
         updateCanvasItemName(id: CanvasItemId, name: string) {
             const canvasItem = this.canvasItem(id);
             if (!canvasItem)

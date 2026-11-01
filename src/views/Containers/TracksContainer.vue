@@ -1,18 +1,18 @@
 <script setup lang="ts">
 import { storeToRefs } from "pinia";
 
-import { useCanvasItemsStore } from "@/store/canvasItemsStore.ts";
+import { useTrackStore } from "@/store/trackStore.ts";
 import Actions from "@/views/Tracks/Actions/Actions.vue";
 
-const canvasItemsStore = useCanvasItemsStore();
-const { canvasItems } = storeToRefs(canvasItemsStore);
+const trackStore = useTrackStore();
+const { trackList } = storeToRefs(trackStore);
 </script>
 
 <template>
   <div class="tracks-container">
     <div class="layer-hat">
     </div>
-    <Actions :tracks="canvasItems" />
+    <Actions :tracks="trackList" />
   </div>
 </template>
 

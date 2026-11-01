@@ -2,7 +2,7 @@
 
 import { computed, ref } from "vue";
 
-const emit = defineEmits(['dragStart', 'drag', 'dragEnd', 'update:offset']);
+const emit = defineEmits(['dragStart', 'drag', 'dragMove', 'dragEnd', 'update:offset']);
 const dragging = ref(false);
 // let skalatoneOffset = ref(0);
 
@@ -84,21 +84,24 @@ function handleMouseDown(e: MouseEvent) {
       const delta = e.clientX - prevX;
       prevX = e.clientX;
 
+      emit('dragMove', { event: e, offset: delta, delta });
       emit('drag', delta);
     } else {
       const delta = e.clientX - prevX;
       prevX = e.clientX;
 
       skalatoneOffset.value += delta;
+      emit('dragMove', { event: e, offset: skalatoneOffset.value, delta });
     }
   }
-  function mouseup () {
+  function mouseup (e: MouseEvent) {
     dragging.value = false;
+    const finalOffset = skalatoneOffset.value;
     if(props.withSkalatone) {
-      emit('drag', skalatoneOffset.value);
+      emit('drag', finalOffset);
       skalatoneOffset.value = 0;
     }
-    emit('dragEnd');
+    emit('dragEnd', { event: e, offset: finalOffset });
     window.removeEventListener('mousemove', mousemove);
     window.removeEventListener('mouseup', mouseup);
   }

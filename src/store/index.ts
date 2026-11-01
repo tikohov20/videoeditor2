@@ -1,5 +1,5 @@
 import { createPinia } from 'pinia'
-import state from '../../test/states/state-4.json';
+import state from '../../test/states/state.json';
 
 declare module 'pinia' {
     export interface Pinia {

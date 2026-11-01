@@ -2,11 +2,11 @@
 import TrackAccordion from "@/views/Tracks/Actions/Accordion/Accordion.vue";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
 import { faTrashCan } from "@fortawesome/free-solid-svg-icons";
-import { CanvasItem } from "@/types.ts";
+import { Track } from "@/types.ts";
 
 interface Props {
   visible: boolean
-  track: CanvasItem
+  track: Track
 }
 
 const props = defineProps<Props>();
