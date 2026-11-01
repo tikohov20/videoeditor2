@@ -1,0 +1,606 @@
+/**
+ * Editor: the single controller for an open project.
+ *
+ * - Holds state as Vue `shallowRef`s (no deep proxies -> cheap updates; components read `.value`).
+ * - All document changes go through `apply()` / transactions so undo/redo and autosave work.
+ * - Owns runtime services: media manager, audio preview, playback clock.
+ *
+ * UI components should call Editor methods rather than core commands directly.
+ */
+import { shallowRef, type ShallowRef } from 'vue';
+import type { AnimatableProp, Asset, Clip, Id, Project, TextStyle, TimeMs, Transform } from '../core/types';
+import * as cmd from '../core/commands';
+import { History } from '../core/history';
+import {
+  clipEnd,
+  createMediaClip,
+  createSolidClip,
+  createTextClip,
+  projectDuration,
+} from '../core/project';
+import { buildScene } from '../core/scene';
+import { DEFAULT_ZOOM, clamp, clampZoom, frameDuration, snapToFrame } from '../core/timeline';
+import { ProjectRepository, derivedKeys } from '../storage/projectRepository';
+import { MediaManager } from '../engine/media/mediaManager';
+import { AudioPreview } from '../engine/audio/audioPreview';
+import { ImportError, generateFilmstrip, generatePeaks, probeFile, type Filmstrip } from '../engine/media/importer';
+import { renderScene } from '../engine/render/renderer';
+
+export type SaveStatus = 'saved' | 'dirty' | 'saving' | 'error';
+
+export interface ImportJob {
+  id: Id;
+  name: string;
+  status: 'importing' | 'error';
+  error?: string;
+}
+
+export interface AssetPreview {
+  thumbUrl?: string;
+  filmstrip?: Filmstrip & { url: string };
+  peaks?: Float32Array;
+}
+
+interface Transaction {
+  label: string;
+  before: Project;
+  selection: Id[];
+}
+
+const AUTOSAVE_DELAY = 600;
+const THUMB_INTERVAL = 4000;
+
+export class Editor {
+  // ---- reactive state ------------------------------------------------------
+  readonly project: ShallowRef<Project>;
+  readonly selection = shallowRef<Id[]>([]);
+  /** Playhead (ms). Updates every frame while playing. */
+  readonly time = shallowRef<TimeMs>(0);
+  /** Playhead throttled to ~10 Hz during playback (for heavy UI like the inspector). */
+  readonly slowTime = shallowRef<TimeMs>(0);
+  readonly playing = shallowRef(false);
+  readonly zoom = shallowRef(DEFAULT_ZOOM);
+  readonly snapping = shallowRef(true);
+  readonly saveStatus = shallowRef<SaveStatus>('saved');
+  readonly imports = shallowRef<ImportJob[]>([]);
+  readonly previews = shallowRef<Record<Id, AssetPreview>>({});
+  readonly canUndo = shallowRef(false);
+  readonly canRedo = shallowRef(false);
+  /** Bumped when media finished loading/decoding (viewer re-renders). */
+  readonly mediaVersion = shallowRef(0);
+  /** Transient message shown to the user (toast). */
+  readonly notice = shallowRef<{ id: number; text: string; kind: 'info' | 'error' } | null>(null);
+
+  readonly media: MediaManager;
+  readonly audio: AudioPreview;
+  /** Set by the viewer: draws the current frame immediately (used by the playback loop). */
+  renderNow: (() => void) | null = null;
+
+  private history = new History<Project, Id[]>(200);
+  private tx: Transaction | null = null;
+  private saveTimer: ReturnType<typeof setTimeout> | null = null;
+  private savePromise: Promise<void> | null = null;
+  private lastThumbAt = 0;
+  private clipboard: Clip[] = [];
+  private raf = 0;
+  private clock: { ctxStart: number; perfStart: number; from: TimeMs; ctx: AudioContext | null } | null = null;
+  private lastSlow = 0;
+  private disposed = false;
+  private resyncTimer: ReturnType<typeof setTimeout> | null = null;
+
+  constructor(
+    project: Project,
+    readonly repo: ProjectRepository,
+  ) {
+    this.project = shallowRef(project);
+    this.media = new MediaManager(repo);
+    this.media.onInvalidate = () => {
+      this.mediaVersion.value++;
+    };
+    this.audio = new AudioPreview((id) => this.media.getBlob(id));
+    void this.loadPreviews();
+  }
+
+  // ==========================================================================
+  // Document changes
+  // ==========================================================================
+
+  /**
+   * Apply a pure document change and record an undo step labelled `label`.
+   * Inside a transaction the change is applied without a separate undo step.
+   */
+  apply(label: string, fn: (p: Project) => Project, selection?: Id[]): boolean {
+    const before = this.project.value;
+    const after = fn(before);
+    if (after === before) {
+      if (selection) this.select(selection);
+      return false;
+    }
+    if (!this.tx) this.history.push(before, label, this.selection.value);
+    this.setProject(after);
+    if (selection) this.select(selection);
+    return true;
+  }
+
+  /** Start a continuous edit (drag). All changes until `commit()` form one undo step. */
+  begin(label: string) {
+    if (this.tx) this.commit();
+    this.tx = { label, before: this.project.value, selection: this.selection.value };
+  }
+
+  commit() {
+    const tx = this.tx;
+    this.tx = null;
+    if (tx && tx.before !== this.project.value) {
+      this.history.push(tx.before, tx.label, tx.selection);
+      this.syncHistoryFlags();
+    }
+  }
+
+  /** Abort a transaction and restore the state before `begin()`. */
+  cancel() {
+    const tx = this.tx;
+    this.tx = null;
+    if (tx) this.setProject(tx.before, false);
+  }
+
+  get inTransaction() {
+    return !!this.tx;
+  }
+
+  undo() {
+    if (this.tx) this.commit();
+    const e = this.history.undo(this.project.value, this.selection.value);
+    if (!e) return;
+    this.setProject(e.state);
+    this.select((e.meta ?? []).filter((id) => e.state.clips[id]));
+    this.toast(`Undo: ${e.label}`);
+  }
+
+  redo() {
+    const e = this.history.redo(this.project.value, this.selection.value);
+    if (!e) return;
+    this.setProject(e.state);
+    this.select((e.meta ?? []).filter((id) => e.state.clips[id]));
+    this.toast(`Redo: ${e.label}`);
+  }
+
+  get undoLabel() {
+    return this.history.undoLabel;
+  }
+  get redoLabel() {
+    return this.history.redoLabel;
+  }
+
+  private setProject(p: Project, markDirty = true) {
+    const prev = this.project.value;
+    this.project.value = p;
+    this.syncHistoryFlags();
+    if (prev.assets !== p.assets || prev.clips !== p.clips) {
+      const clipIds = new Set(Object.keys(p.clips));
+      const assetIds = new Set(Object.keys(p.assets));
+      this.media.retain(clipIds, assetIds);
+      this.audio.retain(assetIds);
+      if (this.selection.value.some((id) => !p.clips[id])) this.select(this.selection.value.filter((id) => p.clips[id]));
+    }
+    if (this.playing.value) this.scheduleResync();
+    if (markDirty) this.scheduleSave();
+  }
+
+  private syncHistoryFlags() {
+    this.canUndo.value = this.history.canUndo;
+    this.canRedo.value = this.history.canRedo;
+  }
+
+  // ==========================================================================
+  // Persistence
+  // ==========================================================================
+
+  private scheduleSave() {
+    this.saveStatus.value = 'dirty';
+    if (this.saveTimer) clearTimeout(this.saveTimer);
+    this.saveTimer = setTimeout(() => void this.save(), AUTOSAVE_DELAY);
+  }
+
+  /** Persist now (also called on page hide / navigation). */
+  async save(): Promise<void> {
+    if (this.saveTimer) {
+      clearTimeout(this.saveTimer);
+      this.saveTimer = null;
+    }
+    if (this.savePromise) await this.savePromise;
+    if (this.saveStatus.value === 'saved') return;
+    const p = { ...this.project.value, updatedAt: Date.now() };
+    this.saveStatus.value = 'saving';
+    this.savePromise = (async () => {
+      try {
+        await this.repo.saveProject(p);
+        // Only mark saved if nothing changed while saving.
+        if (this.saveStatus.value === 'saving') this.saveStatus.value = 'saved';
+        if (Date.now() - this.lastThumbAt > THUMB_INTERVAL) void this.saveProjectThumbnail();
+      } catch (e) {
+        console.error('[Editor] save failed', e);
+        this.saveStatus.value = 'error';
+        this.toast('Could not save project: ' + ((e as Error).message || e), 'error');
+      } finally {
+        this.savePromise = null;
+      }
+    })();
+    await this.savePromise;
+  }
+
+  /** Render a small poster frame for the projects list. */
+  async saveProjectThumbnail() {
+    this.lastThumbAt = Date.now();
+    try {
+      const p = this.project.value;
+      const dur = projectDuration(p);
+      if (!dur) return;
+      const t = Math.min(dur - 1, Math.max(this.time.value, 0));
+      const nodes = buildScene(p, t);
+      await this.media.prepare(nodes);
+      const scale = 320 / Math.max(p.settings.width, p.settings.height);
+      const c = new OffscreenCanvas(Math.round(p.settings.width * scale), Math.round(p.settings.height * scale));
+      renderScene(c.getContext('2d')!, p.settings, nodes, (n) => this.media.frameFor(n), { scale });
+      const blob = await c.convertToBlob({ type: 'image/jpeg', quality: 0.7 });
+      await this.repo.putDerived(p.id, derivedKeys.projectThumb(p.id), blob);
+    } catch (e) {
+      console.warn('[Editor] thumbnail failed', e);
+    }
+  }
+
+  // ==========================================================================
+  // Selection & view
+  // ==========================================================================
+
+  select(ids: Id[]) {
+    const cur = this.selection.value;
+    if (cur.length === ids.length && cur.every((id, i) => id === ids[i])) return;
+    this.selection.value = ids;
+  }
+
+  toggleSelect(id: Id) {
+    const s = this.selection.value;
+    this.select(s.includes(id) ? s.filter((x) => x !== id) : [...s, id]);
+  }
+
+  selectAll() {
+    this.select(Object.keys(this.project.value.clips));
+  }
+
+  get selectedClips(): Clip[] {
+    const p = this.project.value;
+    return this.selection.value.map((id) => p.clips[id]).filter(Boolean);
+  }
+
+  setZoom(z: number) {
+    this.zoom.value = clampZoom(z);
+  }
+
+  // ==========================================================================
+  // Time & playback
+  // ==========================================================================
+
+  get duration(): TimeMs {
+    return projectDuration(this.project.value);
+  }
+
+  get frameMs(): TimeMs {
+    return frameDuration(this.project.value.settings.fps);
+  }
+
+  seek(t: TimeMs) {
+    const time = clamp(t, 0, Math.max(this.duration, 0));
+    if (this.playing.value) {
+      this.pause();
+      this.setTime(time, true);
+      this.play();
+      return;
+    }
+    this.setTime(time, true);
+  }
+
+  private setTime(t: TimeMs, force = false) {
+    this.time.value = t;
+    const now = performance.now();
+    if (force || !this.playing.value || now - this.lastSlow > 100) {
+      this.lastSlow = now;
+      this.slowTime.value = t;
+    }
+  }
+
+  stepFrames(n: number) {
+    const fps = this.project.value.settings.fps;
+    this.seek(snapToFrame(this.time.value, fps) + n * frameDuration(fps));
+  }
+
+  togglePlay() {
+    if (this.playing.value) this.pause();
+    else this.play();
+  }
+
+  play() {
+    if (this.playing.value) return;
+    const dur = this.duration;
+    if (dur <= 0) return;
+    if (this.time.value >= dur - 1) this.setTime(0, true);
+    const ctx = this.audio.context();
+    if (ctx && ctx.state !== 'running') void ctx.resume();
+    const ctxStart = ctx ? ctx.currentTime + 0.06 : 0;
+    this.clock = { ctx, ctxStart, perfStart: performance.now() + 60, from: this.time.value };
+    this.playing.value = true;
+    this.audio.start(this.project.value, this.time.value, ctxStart);
+    this.media.startPlayback(buildScene(this.project.value, this.time.value));
+    const tick = () => {
+      if (!this.playing.value || this.disposed) return;
+      const t = this.clockTime();
+      const end = this.duration;
+      if (t >= end) {
+        this.pause();
+        this.setTime(end, true);
+        return;
+      }
+      if (t >= this.clock!.from) {
+        this.setTime(t);
+        for (const n of buildScene(this.project.value, t)) this.media.ensurePlaying(n);
+      }
+      this.renderNow?.();
+      this.raf = requestAnimationFrame(tick);
+    };
+    this.raf = requestAnimationFrame(tick);
+  }
+
+  private clockTime(): TimeMs {
+    const c = this.clock!;
+    if (c.ctx && c.ctx.state === 'running') return c.from + (c.ctx.currentTime - c.ctxStart) * 1000;
+    return c.from + (performance.now() - c.perfStart);
+  }
+
+  pause() {
+    if (!this.playing.value) return;
+    cancelAnimationFrame(this.raf);
+    this.playing.value = false;
+    this.audio.stop();
+    this.media.stopPlayback();
+    this.clock = null;
+    this.setTime(this.time.value, true);
+  }
+
+  /** Document changed while playing: restart audio/video pipelines from the current time. */
+  private scheduleResync() {
+    if (this.resyncTimer) clearTimeout(this.resyncTimer);
+    this.resyncTimer = setTimeout(() => {
+      if (!this.playing.value) return;
+      const t = this.time.value;
+      this.pause();
+      this.setTime(t, true);
+      this.play();
+    }, 150);
+  }
+
+  // ==========================================================================
+  // Import
+  // ==========================================================================
+
+  /** Import files into the project's media bin. Returns the created assets. */
+  async importFiles(files: File[] | FileList): Promise<Asset[]> {
+    const list = [...files];
+    const out: Asset[] = [];
+    await Promise.all(
+      list.map(async (file) => {
+        const job: ImportJob = { id: Math.random().toString(36).slice(2), name: file.name, status: 'importing' };
+        this.imports.value = [...this.imports.value, job];
+        try {
+          const { asset, thumbnail } = await probeFile(file);
+          const projectId = this.project.value.id;
+          await this.repo.putMedia(projectId, asset.id, file);
+          this.media.addBlob(asset.id, file);
+          if (thumbnail) {
+            await this.repo.putDerived(projectId, derivedKeys.assetThumb(asset.id), thumbnail);
+            this.setPreview(asset.id, { thumbUrl: URL.createObjectURL(thumbnail) });
+          }
+          this.apply(`Import ${asset.name}`, (p) => cmd.addAsset(p, asset));
+          out.push(asset);
+          this.imports.value = this.imports.value.filter((j) => j.id !== job.id);
+          void this.generateTimelinePreviews(asset, file);
+        } catch (e) {
+          const msg = e instanceof ImportError ? e.message : `Could not import "${file.name}": ${(e as Error).message || e}`;
+          this.imports.value = this.imports.value.map((j) => (j.id === job.id ? { ...j, status: 'error', error: msg } : j));
+          this.toast(msg, 'error');
+          setTimeout(() => (this.imports.value = this.imports.value.filter((j) => j.id !== job.id)), 6000);
+        }
+      }),
+    );
+    return out;
+  }
+
+  private setPreview(assetId: Id, patch: AssetPreview) {
+    this.previews.value = { ...this.previews.value, [assetId]: { ...this.previews.value[assetId], ...patch } };
+  }
+
+  private async generateTimelinePreviews(asset: Asset, blob: Blob) {
+    const pid = this.project.value.id;
+    try {
+      if (asset.kind === 'video' && asset.durationMs) {
+        const strip = await generateFilmstrip(blob, asset.durationMs);
+        if (strip) {
+          await this.repo.putDerived(pid, derivedKeys.filmstrip(asset.id), strip);
+          this.setPreview(asset.id, { filmstrip: { ...strip, url: URL.createObjectURL(strip.sprite) } });
+        }
+      }
+      if (asset.kind === 'audio' || asset.hasAudio) {
+        const peaks = await generatePeaks(blob);
+        if (peaks) {
+          await this.repo.putDerived(pid, derivedKeys.peaks(asset.id), peaks);
+          this.setPreview(asset.id, { peaks });
+        }
+      }
+    } catch (e) {
+      console.warn('[Editor] preview generation failed', e);
+    }
+  }
+
+  /** Load cached thumbnails/filmstrips/peaks for all assets (regenerates missing ones). */
+  private async loadPreviews() {
+    const assets = Object.values(this.project.value.assets);
+    await Promise.all(
+      assets.map(async (a) => {
+        const [thumb, strip, peaks] = await Promise.all([
+          this.repo.getDerived<Blob>(derivedKeys.assetThumb(a.id)),
+          a.kind === 'video' ? this.repo.getDerived<Filmstrip>(derivedKeys.filmstrip(a.id)) : null,
+          a.kind === 'audio' || a.hasAudio ? this.repo.getDerived<Float32Array>(derivedKeys.peaks(a.id)) : null,
+        ]);
+        if (this.disposed) return;
+        const patch: AssetPreview = {};
+        if (thumb) patch.thumbUrl = URL.createObjectURL(thumb);
+        if (strip) patch.filmstrip = { ...strip, url: URL.createObjectURL(strip.sprite) };
+        if (peaks) patch.peaks = peaks;
+        this.setPreview(a.id, patch);
+        const missing = (a.kind === 'video' && !strip) || ((a.kind === 'audio' || a.hasAudio) && !peaks);
+        if (missing) {
+          const blob = await this.media.getBlob(a.id);
+          if (blob) void this.generateTimelinePreviews(a, blob);
+        }
+      }),
+    );
+  }
+
+  /** Remove an asset from the bin (and its clips). */
+  removeAsset(assetId: Id) {
+    const a = this.project.value.assets[assetId];
+    if (!a) return;
+    this.apply(`Remove ${a.name}`, (p) => cmd.removeAsset(p, assetId));
+    // Media blobs are kept until the project is deleted so undo keeps working.
+  }
+
+  // ==========================================================================
+  // Timeline actions
+  // ==========================================================================
+
+  /** Add an asset as a clip at `time` (default: playhead), preferably on `trackId`. */
+  addAssetToTimeline(assetId: Id, time = this.time.value, trackId?: Id): Id | null {
+    const p = this.project.value;
+    const asset = p.assets[assetId];
+    if (!asset) return null;
+    const clip = createMediaClip(p, asset, trackId ?? p.tracks[0].id, time);
+    this.apply(`Add ${asset.name}`, (proj) => cmd.insertClip(proj, clip, { trackId, start: time }), [clip.id]);
+    return clip.id;
+  }
+
+  addText(text = 'Your text', time = this.time.value, style: Partial<TextStyle> = {}): Id {
+    const p = this.project.value;
+    const clip = createTextClip(p, p.tracks[0].id, time, text, style);
+    this.apply('Add text', (proj) => cmd.insertClip(proj, clip, { trackId: proj.tracks[0].id, start: time }), [clip.id]);
+    return clip.id;
+  }
+
+  addSolid(color = '#1e293b', time = this.time.value): Id {
+    const p = this.project.value;
+    const clip = createSolidClip(p, p.tracks.at(-1)!.id, time, color);
+    this.apply('Add color', (proj) => cmd.insertClip(proj, clip, { start: time }), [clip.id]);
+    return clip.id;
+  }
+
+  splitAtPlayhead() {
+    const t = snapToFrame(this.time.value, this.project.value.settings.fps);
+    const sel = this.selection.value;
+    let newIds: Id[] = [];
+    const changed = this.apply('Split', (p) => {
+      const r = cmd.splitAt(p, t, sel.length ? sel : undefined);
+      newIds = r.newIds;
+      return r.project;
+    });
+    if (!changed) this.toast('Move the playhead over a clip to split it');
+    else if (sel.length) this.select(newIds);
+  }
+
+  deleteSelection(ripple = false) {
+    const ids = this.selection.value;
+    if (!ids.length) return;
+    this.apply(ripple ? 'Ripple delete' : 'Delete', (p) => (ripple ? cmd.rippleDelete(p, ids) : cmd.deleteClips(p, ids)), []);
+  }
+
+  duplicateSelection() {
+    const ids = this.selection.value;
+    if (!ids.length) return;
+    let newIds: Id[] = [];
+    this.apply('Duplicate', (p) => {
+      const r = cmd.duplicateClips(p, ids);
+      newIds = r.newIds;
+      return r.project;
+    });
+    this.select(newIds);
+  }
+
+  copySelection() {
+    this.clipboard = this.selectedClips.map((c) => ({ ...c }));
+    if (this.clipboard.length) this.toast(`Copied ${this.clipboard.length} clip${this.clipboard.length > 1 ? 's' : ''}`);
+  }
+
+  cutSelection() {
+    this.copySelection();
+    this.deleteSelection();
+  }
+
+  paste() {
+    if (!this.clipboard.length) return;
+    let newIds: Id[] = [];
+    this.apply('Paste', (p) => {
+      const r = cmd.pasteClips(p, this.clipboard, this.time.value);
+      newIds = r.newIds;
+      return r.project;
+    });
+    this.select(newIds);
+  }
+
+  /** Set transform values on a clip at the playhead (auto-keys animated props). */
+  setTransform(clipId: Id, values: Partial<Transform>, label = 'Transform') {
+    this.apply(label, (p) => cmd.setTransform(p, clipId, values, this.time.value));
+  }
+
+  toggleKeyframe(clipId: Id, prop: AnimatableProp) {
+    this.apply('Keyframe', (p) => cmd.toggleKeyframe(p, clipId, prop, this.time.value));
+  }
+
+  updateClip(clipId: Id, patch: Record<string, unknown>, label = 'Edit clip') {
+    this.apply(label, (p) => cmd.updateClip(p, clipId, patch as never));
+  }
+
+  updateClipField(clipId: Id, field: string, patch: Record<string, unknown>, label = 'Edit clip') {
+    this.apply(label, (p) => cmd.updateClipField(p, clipId, field, patch));
+  }
+
+  /** Jump the playhead to the previous/next clip edge. */
+  jumpToEdge(dir: -1 | 1) {
+    const t = this.time.value;
+    const edges = new Set<number>([0]);
+    for (const c of Object.values(this.project.value.clips)) {
+      edges.add(c.start);
+      edges.add(clipEnd(c));
+    }
+    const sorted = [...edges].sort((a, b) => a - b);
+    const target = dir > 0 ? sorted.find((e) => e > t + 0.5) : [...sorted].reverse().find((e) => e < t - 0.5);
+    if (target != null) this.seek(target);
+  }
+
+  // ==========================================================================
+  // Misc
+  // ==========================================================================
+
+  toast(text: string, kind: 'info' | 'error' = 'info') {
+    this.notice.value = { id: Date.now() + Math.random(), text, kind };
+  }
+
+  async dispose() {
+    this.pause();
+    await this.save();
+    this.disposed = true;
+    if (this.resyncTimer) clearTimeout(this.resyncTimer);
+    this.media.dispose();
+    this.audio.dispose();
+    for (const p of Object.values(this.previews.value)) {
+      if (p.thumbUrl) URL.revokeObjectURL(p.thumbUrl);
+      if (p.filmstrip) URL.revokeObjectURL(p.filmstrip.url);
+    }
+  }
+}

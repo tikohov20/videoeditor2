@@ -1,12 +1,7 @@
-import { createApp } from 'vue'
-import pinia from './store';
-import './style.scss'
-import App from './App.vue'
-import env from './environment';
+import { createApp } from 'vue';
+import App from './ui/App.vue';
+import './styles.css';
+import { requestPersistentStorage } from './storage/projectRepository';
 
-const app = createApp(App);
-app.use(pinia).mount('#app');
-app.config.errorHandler = (err) => {
-    throw err;
-}
-app.config.globalProperties.$env = env;
+createApp(App).mount('#app');
+void requestPersistentStorage();

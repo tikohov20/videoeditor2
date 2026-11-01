@@ -1,0 +1,152 @@
+/**
+ * Serializable project document.
+ *
+ * Everything in here must be plain JSON: no Blobs, DOM objects, decoders or class
+ * instances. Runtime-only data (decoded frames, object URLs, audio buffers) lives in
+ * the engine layer and is looked up by id.
+ *
+ * Time is always expressed in integer-ish milliseconds (`TimeMs`).
+ * Positions are in project pixels (the export resolution), with (0,0) at the top-left.
+ */
+
+export type Id = string;
+export type TimeMs = number;
+
+export const SCHEMA_VERSION = 1;
+
+export interface ProjectSettings {
+  width: number;
+  height: number;
+  fps: number;
+  background: string;
+}
+
+export interface Project {
+  schemaVersion: number;
+  id: Id;
+  name: string;
+  createdAt: number;
+  updatedAt: number;
+  settings: ProjectSettings;
+  /** Imported media, keyed by id. The binary data is stored separately (see storage/). */
+  assets: Record<Id, Asset>;
+  /** Track order: index 0 is the TOP track (drawn last / on top). */
+  tracks: Track[];
+  /** All clips, keyed by id. A clip references its track via `trackId`. */
+  clips: Record<Id, Clip>;
+}
+
+export type AssetKind = 'image' | 'gif' | 'video' | 'audio';
+
+export interface Asset {
+  id: Id;
+  name: string;
+  kind: AssetKind;
+  mimeType: string;
+  size: number;
+  /** Natural pixel size (visual assets only). */
+  width?: number;
+  height?: number;
+  /** Intrinsic duration for time-based media (video, audio, gif loop). */
+  durationMs?: number;
+  /** True when a video file also has an audio track. */
+  hasAudio?: boolean;
+  createdAt: number;
+}
+
+export type TrackKind = 'visual' | 'audio';
+
+export interface Track {
+  id: Id;
+  kind: TrackKind;
+  name: string;
+  hidden: boolean;
+  muted: boolean;
+  locked: boolean;
+}
+
+/** Properties that can be animated with keyframes. */
+export type AnimatableProp = 'x' | 'y' | 'scale' | 'rotation' | 'opacity';
+export const ANIMATABLE_PROPS: readonly AnimatableProp[] = ['x', 'y', 'scale', 'rotation', 'opacity'];
+
+/**
+ * Visual transform. (x, y) is the CENTER of the clip in project pixels.
+ * `width`/`height` are the unscaled box size, `scale` multiplies both (so scaling is
+ * a single animatable value and aspect ratio is preserved by default).
+ */
+export interface Transform {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  scale: number;
+  /** Degrees, clockwise. */
+  rotation: number;
+  /** 0..1 */
+  opacity: number;
+}
+
+export type Easing = 'linear' | 'easeIn' | 'easeOut' | 'easeInOut' | 'hold';
+
+export interface Keyframe {
+  /** Time relative to the clip start. */
+  time: TimeMs;
+  value: number;
+  /** Easing used for the segment that STARTS at this keyframe. */
+  easing: Easing;
+}
+
+export type KeyframeMap = Partial<Record<AnimatableProp, Keyframe[]>>;
+
+export interface ClipBase {
+  id: Id;
+  type: string;
+  trackId: Id;
+  name: string;
+  /** Position on the timeline. */
+  start: TimeMs;
+  duration: TimeMs;
+}
+
+export interface VisualClipBase extends ClipBase {
+  transform: Transform;
+  keyframes: KeyframeMap;
+}
+
+/** A clip that plays an imported asset (image, gif, video or audio). */
+export interface MediaClip extends VisualClipBase {
+  type: 'media';
+  assetId: Id;
+  /** Offset into the source media where this clip begins (trim-in). */
+  sourceStart: TimeMs;
+  /** 0..2, linear gain. */
+  volume: number;
+}
+
+export interface TextStyle {
+  fontFamily: string;
+  fontSize: number;
+  fontWeight: number;
+  italic: boolean;
+  color: string;
+  align: 'left' | 'center' | 'right';
+  lineHeight: number;
+  strokeColor: string;
+  strokeWidth: number;
+  /** Empty string = no background box. */
+  background: string;
+}
+
+export interface TextClip extends VisualClipBase {
+  type: 'text';
+  text: string;
+  style: TextStyle;
+}
+
+export interface SolidClip extends VisualClipBase {
+  type: 'solid';
+  color: string;
+}
+
+export type Clip = MediaClip | TextClip | SolidClip;
+export type ClipType = Clip['type'];

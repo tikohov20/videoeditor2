@@ -1,0 +1,74 @@
+<script setup lang="ts">
+import { computed } from 'vue';
+import { Pause, Play, SkipBack, SkipForward, StepBack, StepForward } from '@lucide/vue';
+import { useEditor } from '../context';
+import { formatTimecode } from '../../../core/timeline';
+
+const editor = useEditor();
+const fps = computed(() => editor.project.value.settings.fps);
+const current = computed(() => formatTimecode(editor.time.value, fps.value));
+const total = computed(() => formatTimecode(editor.duration, fps.value));
+</script>
+
+<template>
+  <div class="transport">
+    <div class="tc" data-testid="timecode">
+      <span class="now">{{ current }}</span>
+      <span class="muted">/ {{ total }}</span>
+    </div>
+    <div class="controls">
+      <button class="icon-btn" title="Go to start (Home)" @click="editor.seek(0)"><SkipBack :size="16" /></button>
+      <button class="icon-btn" title="Previous frame (←)" @click="editor.stepFrames(-1)"><StepBack :size="16" /></button>
+      <button class="play" :title="editor.playing.value ? 'Pause (Space)' : 'Play (Space)'" data-testid="play" @click="editor.togglePlay()">
+        <Pause v-if="editor.playing.value" :size="18" />
+        <Play v-else :size="18" />
+      </button>
+      <button class="icon-btn" title="Next frame (→)" @click="editor.stepFrames(1)"><StepForward :size="16" /></button>
+      <button class="icon-btn" title="Go to end (End)" @click="editor.seek(editor.duration)"><SkipForward :size="16" /></button>
+    </div>
+    <div class="right muted">{{ editor.project.value.settings.width }}×{{ editor.project.value.settings.height }} · {{ fps }} fps</div>
+  </div>
+</template>
+
+<style scoped>
+.transport {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  height: 44px;
+  padding: 0 12px;
+  border-top: 1px solid var(--line);
+  background: var(--bg-1);
+}
+.tc {
+  font: 13px var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+.now {
+  color: var(--text-0);
+  margin-right: 4px;
+}
+.controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.play {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: none;
+  background: var(--text-0);
+  color: var(--bg-0);
+  margin: 0 4px;
+}
+.play:hover {
+  background: white;
+}
+.right {
+  justify-self: end;
+  font-size: 12px;
+}
+</style>

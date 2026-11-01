@@ -1,0 +1,478 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { Clapperboard, Copy, MoreHorizontal, Pencil, Plus, Trash2, Upload } from '@lucide/vue';
+import Modal from '../components/Modal.vue';
+import { repository } from '../repository';
+import { navigate } from '../router';
+import { setPendingImport } from '../pendingImport';
+import { createProject, RESOLUTION_PRESETS } from '../../core/project';
+import { formatDuration } from '../../core/timeline';
+import { derivedKeys, storageEstimate, type ProjectSummary } from '../../storage/projectRepository';
+
+const projects = ref<ProjectSummary[]>([]);
+const thumbs = ref<Record<string, string>>({});
+const loading = ref(true);
+const error = ref('');
+const showNew = ref(false);
+const newName = ref('');
+const newPreset = ref(0);
+const renaming = ref<string | null>(null);
+const renameText = ref('');
+const confirmDelete = ref<ProjectSummary | null>(null);
+const menuFor = ref<string | null>(null);
+const usage = ref<{ usage: number; quota: number } | null>(null);
+const dragging = ref(false);
+
+async function refresh() {
+  try {
+    projects.value = await repository.listProjects();
+    for (const p of projects.value) {
+      if (thumbs.value[p.id]) continue;
+      void repository.getDerived<Blob>(derivedKeys.projectThumb(p.id)).then((b) => {
+        if (b) thumbs.value = { ...thumbs.value, [p.id]: URL.createObjectURL(b) };
+      });
+    }
+    usage.value = await storageEstimate();
+  } catch (e) {
+    error.value = 'Could not open local storage: ' + ((e as Error).message || e);
+  } finally {
+    loading.value = false;
+  }
+}
+
+async function create(files?: File[]) {
+  const preset = RESOLUTION_PRESETS[newPreset.value];
+  const p = createProject(newName.value.trim() || 'Untitled project', { width: preset.width, height: preset.height });
+  await repository.saveProject(p);
+  if (files?.length) setPendingImport(files);
+  showNew.value = false;
+  navigate({ name: 'editor', projectId: p.id });
+}
+
+function openNew() {
+  newName.value = '';
+  showNew.value = true;
+}
+
+async function duplicate(p: ProjectSummary) {
+  menuFor.value = null;
+  await repository.duplicateProject(p.id);
+  await refresh();
+}
+
+async function doDelete() {
+  const p = confirmDelete.value;
+  confirmDelete.value = null;
+  if (!p) return;
+  await repository.deleteProject(p.id);
+  if (thumbs.value[p.id]) URL.revokeObjectURL(thumbs.value[p.id]);
+  await refresh();
+}
+
+function startRename(p: ProjectSummary) {
+  menuFor.value = null;
+  renaming.value = p.id;
+  renameText.value = p.name;
+}
+
+async function commitRename(p: ProjectSummary) {
+  if (renaming.value !== p.id) return;
+  renaming.value = null;
+  const name = renameText.value.trim();
+  if (!name || name === p.name) return;
+  const full = await repository.getProject(p.id);
+  if (!full) return;
+  await repository.saveProject({ ...full, name, updatedAt: Date.now() });
+  await refresh();
+}
+
+const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
+function ago(ts: number) {
+  const s = (ts - Date.now()) / 1000;
+  const units: [Intl.RelativeTimeFormatUnit, number][] = [['day', 86400], ['hour', 3600], ['minute', 60]];
+  for (const [u, n] of units) if (Math.abs(s) >= n) return rtf.format(Math.round(s / n), u);
+  return 'just now';
+}
+const fmtBytes = (b: number) => (b > 1e9 ? (b / 1e9).toFixed(1) + ' GB' : (b / 1e6).toFixed(0) + ' MB');
+
+function shapeStyle(pr: { width: number; height: number }) {
+  const k = 26 / Math.max(pr.width, pr.height);
+  return { width: `${Math.round(pr.width * k)}px`, height: `${Math.round(pr.height * k)}px` };
+}
+
+const hasProjects = computed(() => projects.value.length > 0);
+
+function onDrop(e: DragEvent) {
+  dragging.value = false;
+  const files = [...(e.dataTransfer?.files ?? [])];
+  if (files.length) {
+    newName.value = files[0].name.replace(/\.[^.]+$/, '');
+    void create(files);
+  }
+}
+function onPick(e: Event) {
+  const files = [...((e.target as HTMLInputElement).files ?? [])];
+  if (files.length) {
+    newName.value = files[0].name.replace(/\.[^.]+$/, '');
+    void create(files);
+  }
+}
+const closeMenu = () => (menuFor.value = null);
+onMounted(() => {
+  void refresh();
+  window.addEventListener('click', closeMenu);
+});
+onBeforeUnmount(() => {
+  window.removeEventListener('click', closeMenu);
+  for (const u of Object.values(thumbs.value)) URL.revokeObjectURL(u);
+});
+</script>
+
+<template>
+  <div class="home" :class="{ dragging }" @dragover.prevent="dragging = true" @dragleave.self="dragging = false" @drop.prevent="onDrop">
+    <header class="top">
+      <div class="brand"><Clapperboard :size="20" /> <span>Video Editor</span></div>
+      <div class="spacer" />
+      <label class="btn">
+        <Upload :size="15" /> Start from files
+        <input type="file" multiple accept="image/*,video/*,audio/*" hidden @change="onPick" />
+      </label>
+      <button class="btn primary" data-testid="new-project" @click="openNew"><Plus :size="15" /> New project</button>
+    </header>
+
+    <main>
+      <p v-if="error" class="error">{{ error }}</p>
+      <template v-else-if="!loading">
+        <div v-if="!hasProjects" class="empty">
+          <div class="drop">
+            <Clapperboard :size="40" />
+            <h1>Create your first video</h1>
+            <p class="muted">Drop videos, images or audio here, or start an empty project.<br />Everything stays on this device.</p>
+            <div class="row">
+              <button class="btn primary" @click="openNew"><Plus :size="15" /> New project</button>
+              <label class="btn">
+                <Upload :size="15" /> Choose files
+                <input type="file" multiple accept="image/*,video/*,audio/*" hidden @change="onPick" />
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <template v-else>
+          <div class="title-row">
+            <h1>Projects</h1>
+            <span class="muted">{{ projects.length }} project{{ projects.length === 1 ? '' : 's' }}</span>
+          </div>
+          <ul class="grid" data-testid="project-list">
+            <li class="card new" @click="openNew">
+              <div class="thumb"><Plus :size="28" /></div>
+              <div class="meta"><b>New project</b></div>
+            </li>
+            <li v-for="p in projects" :key="p.id" class="card" data-testid="project-card" @click="navigate({ name: 'editor', projectId: p.id })">
+              <div class="thumb">
+                <img v-if="thumbs[p.id]" :src="thumbs[p.id]" alt="" :style="{ aspectRatio: `${p.width}/${p.height}` }" />
+                <Clapperboard v-else :size="28" class="muted" />
+                <span v-if="p.durationMs" class="dur">{{ formatDuration(p.durationMs) }}</span>
+              </div>
+              <div class="meta">
+                <input
+                  v-if="renaming === p.id"
+                  v-model="renameText"
+                  class="input"
+                  autofocus
+                  @click.stop
+                  @keydown.enter="($event.target as HTMLInputElement).blur()"
+                  @keydown.esc="renaming = null"
+                  @blur="commitRename(p)"
+                />
+                <b v-else :title="p.name" @dblclick.stop="startRename(p)">{{ p.name }}</b>
+                <span class="muted small">{{ p.width }}×{{ p.height }} · edited {{ ago(p.updatedAt) }}</span>
+              </div>
+              <button class="icon-btn sm more" aria-label="Project actions" @click.stop="menuFor = menuFor === p.id ? null : p.id">
+                <MoreHorizontal :size="16" />
+              </button>
+              <div v-if="menuFor === p.id" class="menu" @click.stop>
+                <button @click="startRename(p)"><Pencil :size="14" /> Rename</button>
+                <button @click="duplicate(p)"><Copy :size="14" /> Duplicate</button>
+                <button class="danger" @click="(confirmDelete = p), (menuFor = null)"><Trash2 :size="14" /> Delete</button>
+              </div>
+            </li>
+          </ul>
+        </template>
+      </template>
+    </main>
+    <footer v-if="usage" class="muted small">Stored locally in this browser · {{ fmtBytes(usage.usage) }} used</footer>
+
+    <Modal v-if="showNew" title="New project" @close="showNew = false">
+      <form class="new-form" @submit.prevent="create()">
+        <label class="field">
+          <span class="section-title">Name</span>
+          <input v-model="newName" class="input" placeholder="Untitled project" autofocus data-testid="new-project-name" />
+        </label>
+        <span class="section-title">Format</span>
+        <div class="presets">
+          <button
+            v-for="(pr, i) in RESOLUTION_PRESETS"
+            :key="pr.label"
+            type="button"
+            class="preset"
+            :class="{ active: newPreset === i }"
+            @click="newPreset = i"
+          >
+            <span class="shape" :style="shapeStyle(pr)" />
+            <span>{{ pr.label }}</span>
+            <span class="muted small">{{ pr.width }}×{{ pr.height }}</span>
+          </button>
+        </div>
+      </form>
+      <template #footer>
+        <button class="btn" @click="showNew = false">Cancel</button>
+        <button class="btn primary" data-testid="create-project" @click="create()">Create</button>
+      </template>
+    </Modal>
+
+    <Modal v-if="confirmDelete" title="Delete project?" @close="confirmDelete = null">
+      <p>
+        <b>{{ confirmDelete.name }}</b> and all of its imported media will be permanently removed from this browser.
+      </p>
+      <template #footer>
+        <button class="btn" @click="confirmDelete = null">Cancel</button>
+        <button class="btn primary" style="background: var(--danger); border-color: var(--danger)" @click="doDelete">Delete</button>
+      </template>
+    </Modal>
+  </div>
+</template>
+
+<style scoped>
+.home {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+}
+.home.dragging::after {
+  content: 'Drop files to start a new project';
+  position: fixed;
+  inset: 12px;
+  border: 2px dashed var(--accent);
+  border-radius: 16px;
+  background: rgba(79, 140, 255, 0.08);
+  display: grid;
+  place-items: center;
+  font-size: 18px;
+  font-weight: 600;
+  pointer-events: none;
+}
+.top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 28px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-1);
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 700;
+  font-size: 15px;
+}
+.brand svg {
+  color: var(--accent);
+}
+.spacer {
+  flex: 1;
+}
+main {
+  flex: 1;
+  padding: 28px;
+  max-width: 1400px;
+  width: 100%;
+  margin: 0 auto;
+}
+.title-row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 18px;
+}
+h1 {
+  margin: 0;
+  font-size: 22px;
+}
+.grid {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 18px;
+}
+.card {
+  position: relative;
+  border-radius: 10px;
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  cursor: pointer;
+  transition: border-color 0.12s, transform 0.12s;
+}
+.card:hover {
+  border-color: var(--line-strong);
+  transform: translateY(-1px);
+}
+.thumb {
+  position: relative;
+  aspect-ratio: 16 / 10;
+  display: grid;
+  place-items: center;
+  background: var(--bg-0);
+  border-radius: 10px 10px 0 0;
+  overflow: hidden;
+}
+.thumb img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+.card.new .thumb {
+  color: var(--text-2);
+  background: repeating-linear-gradient(45deg, var(--bg-1), var(--bg-1) 8px, var(--bg-0) 8px, var(--bg-0) 16px);
+}
+.card.new:hover .thumb {
+  color: var(--accent);
+}
+.dur {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.7);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 40px 12px 12px;
+}
+.meta b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.small {
+  font-size: 11.5px;
+}
+.more {
+  position: absolute;
+  right: 8px;
+  bottom: 14px;
+}
+.menu {
+  position: absolute;
+  right: 8px;
+  bottom: 44px;
+  z-index: 5;
+  min-width: 150px;
+  padding: 4px;
+  background: var(--bg-3);
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  box-shadow: var(--shadow);
+  display: flex;
+  flex-direction: column;
+}
+.menu button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  text-align: left;
+}
+.menu button:hover {
+  background: var(--bg-4);
+}
+.menu .danger {
+  color: var(--danger);
+}
+.empty {
+  display: grid;
+  place-items: center;
+  min-height: 60vh;
+}
+.drop {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  text-align: center;
+  padding: 48px 64px;
+  border: 2px dashed var(--line-strong);
+  border-radius: 18px;
+}
+.drop svg {
+  color: var(--accent);
+}
+.drop p {
+  margin: 0 0 8px;
+}
+.row {
+  display: flex;
+  gap: 10px;
+}
+footer {
+  text-align: center;
+  padding: 12px;
+}
+.error {
+  color: var(--danger);
+}
+.new-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.presets {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.preset {
+  display: grid;
+  grid-template-columns: 34px 1fr;
+  grid-template-rows: auto auto;
+  column-gap: 10px;
+  align-items: center;
+  text-align: left;
+  padding: 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--bg-1);
+}
+.preset .shape {
+  grid-row: span 2;
+  justify-self: center;
+  border: 2px solid var(--text-2);
+  border-radius: 3px;
+}
+.preset.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.preset.active .shape {
+  border-color: var(--accent);
+}
+</style>

@@ -1,0 +1,359 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue';
+import { AudioLines, Film, Image as ImageIcon, Loader2, Plus, Square, Trash2, Type, Upload, AlertTriangle } from '@lucide/vue';
+import { ASSET_DRAG_TYPE, useEditor } from './context';
+import { ACCEPTED_FILE_TYPES } from '../../engine/media/importer';
+import { formatDuration } from '../../core/timeline';
+import type { Asset } from '../../core/types';
+
+const editor = useEditor();
+const tab = ref<'media' | 'text' | 'elements'>('media');
+const dragging = ref(false);
+const fileInput = ref<HTMLInputElement | null>(null);
+
+const assets = computed(() => Object.values(editor.project.value.assets).sort((a, b) => b.createdAt - a.createdAt));
+const usage = computed(() => {
+  const counts: Record<string, number> = {};
+  for (const c of Object.values(editor.project.value.clips)) if (c.type === 'media') counts[c.assetId] = (counts[c.assetId] ?? 0) + 1;
+  return counts;
+});
+
+function onFiles(files: FileList | File[] | null | undefined) {
+  if (files && files.length) void editor.importFiles(files);
+}
+function onDrop(e: DragEvent) {
+  dragging.value = false;
+  onFiles(e.dataTransfer?.files);
+}
+function onDragStart(e: DragEvent, a: Asset) {
+  e.dataTransfer?.setData(ASSET_DRAG_TYPE, a.id);
+  e.dataTransfer?.setData('text/plain', a.name);
+  if (e.dataTransfer) e.dataTransfer.effectAllowed = 'copy';
+}
+function onDragOver(e: DragEvent) {
+  if (e.dataTransfer?.types.includes('Files')) {
+    e.preventDefault();
+    dragging.value = true;
+  }
+}
+const kindIcon = { image: ImageIcon, gif: ImageIcon, video: Film, audio: AudioLines };
+
+const TEXT_PRESETS = [
+  { label: 'Title', text: 'Title', style: { fontSize: 120, fontWeight: 800 } },
+  { label: 'Subtitle', text: 'Subtitle', style: { fontSize: 64, fontWeight: 500 } },
+  { label: 'Caption', text: 'Caption text', style: { fontSize: 48, fontWeight: 600, background: 'rgba(0,0,0,0.6)' } },
+  { label: 'Outline', text: 'OUTLINE', style: { fontSize: 110, fontWeight: 900, color: '#ffffff', strokeColor: '#000000', strokeWidth: 6 } },
+];
+const COLORS = ['#000000', '#ffffff', '#1e293b', '#4f8cff', '#f05252', '#3ccf91', '#f5a524', '#a855f7'];
+
+function addTextPreset(p: (typeof TEXT_PRESETS)[number]) {
+  editor.addText(p.text, editor.time.value, p.style);
+}
+/** Media load errors (re-evaluated whenever media state changes). */
+const errors = computed(() => {
+  void editor.mediaVersion.value;
+  return new Map(editor.media.errors);
+});
+</script>
+
+<template>
+  <aside class="panel">
+    <nav class="tabs" role="tablist">
+      <button role="tab" :class="{ active: tab === 'media' }" @click="tab = 'media'"><Film :size="15" /> Media</button>
+      <button role="tab" :class="{ active: tab === 'text' }" @click="tab = 'text'"><Type :size="15" /> Text</button>
+      <button role="tab" :class="{ active: tab === 'elements' }" @click="tab = 'elements'"><Square :size="15" /> Elements</button>
+    </nav>
+
+    <section v-if="tab === 'media'" class="content" :class="{ dragging }" @dragover="onDragOver" @dragleave.self="dragging = false" @drop.prevent="onDrop">
+      <button class="btn import" data-testid="import" @click="fileInput?.click()"><Upload :size="15" /> Import media</button>
+      <input ref="fileInput" type="file" multiple :accept="ACCEPTED_FILE_TYPES" hidden data-testid="file-input" @change="onFiles(($event.target as HTMLInputElement).files); ($event.target as HTMLInputElement).value = ''" />
+
+      <ul class="jobs" v-if="editor.imports.value.length">
+        <li v-for="j in editor.imports.value" :key="j.id" :class="j.status">
+          <Loader2 v-if="j.status === 'importing'" :size="14" class="spin" />
+          <AlertTriangle v-else :size="14" />
+          <span :title="j.error ?? j.name">{{ j.status === 'error' ? j.error : j.name }}</span>
+        </li>
+      </ul>
+
+      <div v-if="!assets.length && !editor.imports.value.length" class="empty-state">
+        <Upload :size="28" />
+        <div>Drop videos, images or audio here</div>
+        <div class="muted">MP4, MOV, WebM, GIF, PNG, JPG, MP3, WAV…</div>
+      </div>
+
+      <ul class="assets" data-testid="asset-list">
+        <li
+          v-for="a in assets"
+          :key="a.id"
+          class="asset"
+          draggable="true"
+          :title="`${a.name}\nDrag to the timeline or click + to add at the playhead`"
+          data-testid="asset"
+          @dragstart="onDragStart($event, a)"
+          @dblclick="editor.addAssetToTimeline(a.id)"
+        >
+          <div class="thumb">
+            <img v-if="editor.previews.value[a.id]?.thumbUrl" :src="editor.previews.value[a.id]?.thumbUrl" alt="" draggable="false" />
+            <component :is="kindIcon[a.kind]" v-else :size="22" class="muted" />
+            <span v-if="a.durationMs && a.kind !== 'image'" class="dur">{{ formatDuration(a.durationMs) }}</span>
+            <span v-if="usage[a.id]" class="used" :title="`Used ${usage[a.id]}× in timeline`">{{ usage[a.id] }}</span>
+            <span v-if="errors.has(a.id)" class="bad" :title="errors.get(a.id)"><AlertTriangle :size="14" /></span>
+            <div class="actions">
+              <button class="icon-btn sm add" title="Add at playhead" data-testid="add-asset" @click.stop="editor.addAssetToTimeline(a.id)"><Plus :size="15" /></button>
+              <button class="icon-btn sm" title="Remove from project" @click.stop="editor.removeAsset(a.id)"><Trash2 :size="14" /></button>
+            </div>
+          </div>
+          <div class="name">
+            <component :is="kindIcon[a.kind]" :size="12" />
+            <span>{{ a.name }}</span>
+          </div>
+        </li>
+      </ul>
+    </section>
+
+    <section v-else-if="tab === 'text'" class="content">
+      <p class="hint muted">Click to add at the playhead</p>
+      <div class="presets">
+        <button v-for="p in TEXT_PRESETS" :key="p.label" class="text-preset" :data-testid="`text-${p.label}`" @click="addTextPreset(p)">
+          <span
+            :style="{
+              fontWeight: p.style.fontWeight,
+              fontSize: Math.round(p.style.fontSize / 5) + 'px',
+              WebkitTextStroke: p.style.strokeWidth ? '1px #000' : undefined,
+              background: p.style.background,
+              padding: p.style.background ? '2px 6px' : undefined,
+            }"
+            >{{ p.text }}</span
+          >
+          <span class="muted">{{ p.label }}</span>
+        </button>
+      </div>
+    </section>
+
+    <section v-else class="content">
+      <p class="hint muted">Color backgrounds — click to add at the playhead</p>
+      <div class="colors">
+        <button v-for="c in COLORS" :key="c" class="color" :style="{ background: c }" :title="c" @click="editor.addSolid(c)" />
+      </div>
+    </section>
+  </aside>
+</template>
+
+<style scoped>
+.panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--bg-1);
+}
+.tabs {
+  display: flex;
+  gap: 2px;
+  padding: 6px;
+  border-bottom: 1px solid var(--line);
+}
+.tabs button {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 30px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-2);
+  font-weight: 500;
+}
+.tabs button:hover {
+  color: var(--text-0);
+}
+.tabs button.active {
+  background: var(--bg-3);
+  color: var(--text-0);
+}
+.content {
+  flex: 1;
+  overflow: auto;
+  padding: 10px;
+  position: relative;
+}
+.content.dragging {
+  outline: 2px dashed var(--accent);
+  outline-offset: -6px;
+  background: var(--accent-soft);
+}
+.import {
+  width: 100%;
+  justify-content: center;
+  margin-bottom: 10px;
+}
+.jobs {
+  list-style: none;
+  margin: 0 0 10px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.jobs li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-1);
+}
+.jobs li span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.jobs li.error {
+  color: var(--danger);
+}
+.spin {
+  animation: spin 1s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.assets {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
+  gap: 10px;
+}
+.asset {
+  cursor: grab;
+  min-width: 0;
+}
+.thumb {
+  position: relative;
+  aspect-ratio: 16 / 10;
+  border-radius: 6px;
+  background: var(--bg-0);
+  border: 1px solid var(--line);
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+}
+.asset:hover .thumb {
+  border-color: var(--line-strong);
+}
+.thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.dur {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: rgba(0, 0, 0, 0.7);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+.used {
+  position: absolute;
+  left: 4px;
+  bottom: 4px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--accent);
+  font-size: 10px;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+}
+.bad {
+  position: absolute;
+  left: 4px;
+  top: 4px;
+  color: var(--warn);
+}
+.actions {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  display: flex;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity 0.1s;
+}
+.asset:hover .actions {
+  opacity: 1;
+}
+.actions .icon-btn {
+  background: rgba(0, 0, 0, 0.65);
+  color: white;
+}
+.actions .add {
+  background: var(--accent);
+}
+.name {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
+  font-size: 11.5px;
+  color: var(--text-1);
+}
+.name span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.name svg {
+  flex: none;
+  color: var(--text-2);
+}
+.hint {
+  margin: 0 0 10px;
+  font-size: 12px;
+}
+.presets {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.text-preset {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 80px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--bg-2);
+  overflow: hidden;
+}
+.text-preset:hover {
+  border-color: var(--accent);
+}
+.text-preset .muted {
+  font-size: 11px;
+}
+.colors {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+.color {
+  aspect-ratio: 1;
+  border-radius: 8px;
+  border: 1px solid var(--line-strong);
+}
+.color:hover {
+  outline: 2px solid var(--accent);
+}
+</style>
