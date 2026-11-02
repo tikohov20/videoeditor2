@@ -19,6 +19,8 @@ interface Entry {
   promise: Promise<VisualSource | null>;
   lastUsed: number;
   assetId: Id;
+  /** A sequential decode was requested before the source finished loading. */
+  playRequested?: boolean;
 }
 
 export interface MediaManagerOptions {
@@ -33,8 +35,13 @@ export class MediaManager {
   onInvalidate: (() => void) | null = null;
   /** Asset ids that failed to load, with a message. */
   readonly errors = new Map<Id, string>();
+  /** Bumped when decoded sources were replaced, so frames must be prepared again. */
+  generation = 0;
 
   private blobs = new Map<Id, Promise<Blob | null>>();
+  /** Low-resolution copies used instead of the original for preview decoding. */
+  private proxies = new Map<Id, Blob>();
+  private pendingProxies = new Set<Id>();
   private shared = new Map<Id, Entry>();
   private videos = new Map<Id, Entry>();
   private playing = false;
@@ -64,6 +71,21 @@ export class MediaManager {
     return p;
   }
 
+  /** Preview `assetId` from a low-resolution copy from now on (once playback stops, if playing). */
+  setProxy(assetId: Id, blob: Blob) {
+    this.proxies.set(assetId, blob);
+    this.pendingProxies.add(assetId);
+    if (!this.playing) this.applyProxies();
+  }
+
+  private applyProxies() {
+    if (!this.pendingProxies.size) return;
+    for (const [k, e] of this.videos) if (this.pendingProxies.has(e.assetId)) this.drop(this.videos, k, e);
+    this.pendingProxies.clear();
+    this.generation++;
+    this.onInvalidate?.();
+  }
+
   private load(asset: Asset, key: Id, map: Map<Id, Entry>, create: (b: Blob) => Promise<VisualSource>): Entry {
     let e = map.get(key);
     if (e) {
@@ -73,7 +95,7 @@ export class MediaManager {
     const entry: Entry = { source: null, lastUsed: performance.now(), assetId: asset.id, promise: Promise.resolve(null) };
     entry.promise = (async () => {
       try {
-        const blob = await this.getBlob(asset.id);
+        const blob = (map === this.videos && this.proxies.get(asset.id)) || (await this.getBlob(asset.id));
         if (!blob) throw new Error('Media file is missing from storage');
         const src = await create(blob);
         if (this.disposed || map.get(key) !== entry) {
@@ -134,27 +156,29 @@ export class MediaManager {
   /** Switch active video sources to sequential decoding from the current node times. */
   startPlayback(nodes: readonly SceneNode[]) {
     this.playing = true;
-    for (const n of nodes) {
-      if (n.asset?.kind !== 'video') continue;
-      const e = this.entryFor(n.clip, n.asset);
-      if (e?.source) e.source.startPlayback?.(n.sourceTime);
-      else void e?.promise.then((s) => this.playing && s?.startPlayback?.(n.sourceTime));
-    }
+    for (const n of nodes) this.ensurePlaying(n);
   }
 
-  /** A clip became visible during playback: start its sequential decode. */
+  /** A clip is on screen or about to be during playback: make sure its sequential decode is running. */
   ensurePlaying(node: SceneNode) {
     if (!this.playing || node.asset?.kind !== 'video') return;
-    const e = this.videos.get(node.clip.id);
-    if (!e) {
-      const ne = this.entryFor(node.clip, node.asset);
-      void ne?.promise.then((s) => this.playing && s?.startPlayback?.(node.sourceTime));
+    const e = this.entryFor(node.clip, node.asset);
+    if (!e) return;
+    if (e.source) {
+      if (!e.source.isPlaying) e.source.startPlayback?.(node.sourceTime);
+    } else if (!e.playRequested) {
+      e.playRequested = true;
+      void e.promise.then((s) => this.playing && s?.startPlayback?.(node.sourceTime));
     }
   }
 
   stopPlayback() {
     this.playing = false;
-    for (const e of this.videos.values()) e.source?.stopPlayback?.();
+    for (const e of this.videos.values()) {
+      e.playRequested = false;
+      e.source?.stopPlayback?.();
+    }
+    this.applyProxies();
   }
 
   get isPlaying() {
@@ -166,6 +190,7 @@ export class MediaManager {
     for (const [k, e] of this.videos) if (!clipIds.has(k)) this.drop(this.videos, k, e);
     for (const [k, e] of this.shared) if (!assetIds.has(k)) this.drop(this.shared, k, e);
     for (const k of this.blobs.keys()) if (!assetIds.has(k)) this.blobs.delete(k);
+    for (const k of this.proxies.keys()) if (!assetIds.has(k)) this.proxies.delete(k);
   }
 
   /** Forget a clip's video decoder when it has not been used for a while. */
@@ -191,5 +216,6 @@ export class MediaManager {
     for (const [k, e] of this.videos) this.drop(this.videos, k, e);
     for (const [k, e] of this.shared) this.drop(this.shared, k, e);
     this.blobs.clear();
+    this.proxies.clear();
   }
 }

@@ -4,7 +4,14 @@ import { useEditor } from '../context';
 import { registerInspectorSection } from './registry';
 import TransformSection from './TransformSection.vue';
 import TextSection from './TextSection.vue';
-import type { MediaClip, SolidClip } from '../../../core/types';
+import SpeedSection from './SpeedSection.vue';
+import FadeSection from './FadeSection.vue';
+import ArrangeSection from './ArrangeSection.vue';
+import ShapeSection from './ShapeSection.vue';
+import FilterSection from './FilterSection.vue';
+import TransitionSection from './TransitionSection.vue';
+import { clipAfter } from '../../../core/project';
+import type { MediaClip, Project, SolidClip } from '../../../core/types';
 
 const SolidSection = defineComponent({
   props: { clip: { type: Object as () => SolidClip, required: true } },
@@ -66,13 +73,25 @@ const AudioSection = defineComponent({
 
 /** Any clip with a transform, except audio-only media. */
 const hasVisual = (clip: MediaClip, project: { assets: Record<string, { kind: string }> }) =>
-  'transform' in clip && (clip.type !== 'media' || project.assets[clip.assetId]?.kind !== 'audio');
+  'transform' in clip && (clip.type !== 'media' || (!clip.audioOnly && project.assets[clip.assetId]?.kind !== 'audio'));
 const hasAudio = (clip: MediaClip, project: { assets: Record<string, { kind: string; hasAudio?: boolean }> }) => {
   const a = project.assets[clip.assetId];
   return !!a && (a.kind === 'audio' || !!a.hasAudio);
 };
 
+/** Anything that plays over time: everything except still images. */
+const hasSpeed = (clip: MediaClip, project: { assets: Record<string, { kind: string }> }) => {
+  const kind = project.assets[clip.assetId]?.kind;
+  return !!kind && kind !== 'image';
+};
+
 registerInspectorSection({ id: 'text', title: 'Text', types: ['text'], component: TextSection, order: 10 });
+registerInspectorSection({ id: 'shape', title: 'Shape', types: ['shape'], component: ShapeSection, order: 10 });
 registerInspectorSection({ id: 'solid', title: 'Color', types: ['solid'], component: SolidSection, order: 10 });
 registerInspectorSection({ id: 'transform', title: 'Transform', types: ['*'], component: TransformSection, order: 20, when: hasVisual as never });
+registerInspectorSection({ id: 'arrange', title: 'Arrange', types: ['*'], component: ArrangeSection, order: 21, when: hasVisual as never });
+registerInspectorSection({ id: 'speed', title: 'Speed', types: ['media'], component: SpeedSection, order: 25, when: hasSpeed as never });
 registerInspectorSection({ id: 'audio', title: 'Audio', types: ['media'], component: AudioSection, order: 30, when: hasAudio as never });
+registerInspectorSection({ id: 'filter', title: 'Filter', types: ['*'], component: FilterSection, order: 35, when: hasVisual as never });
+registerInspectorSection({ id: 'transition', title: 'Transition', types: ['*'], component: TransitionSection, order: 45, when: ((clip: MediaClip, project: Project) => hasVisual(clip, project) && !!clipAfter(project, clip)) as never });
+registerInspectorSection({ id: 'fade', title: 'Fade', types: ['*'], component: FadeSection, order: 40 });

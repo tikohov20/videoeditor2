@@ -8,22 +8,31 @@
  * UI components should call Editor methods rather than core commands directly.
  */
 import { shallowRef, type ShallowRef } from 'vue';
-import type { AnimatableProp, Asset, Clip, Id, Project, TextStyle, TimeMs, Transform } from '../core/types';
+import type { AnimatableProp, Asset, Clip, ClipFilter, Id, Project, TextStyle, TimeMs, Transform, TransitionType } from '../core/types';
 import * as cmd from '../core/commands';
 import { History } from '../core/history';
 import {
   clipEnd,
   createMediaClip,
+  createShapeClip,
   createSolidClip,
+  createStickerClip,
   createTextClip,
+  DEFAULT_TRANSITION_DURATION,
+  clipAfter,
   projectDuration,
+  type ShapePreset,
 } from '../core/project';
-import { buildScene } from '../core/scene';
-import { DEFAULT_ZOOM, clamp, clampZoom, frameDuration, snapToFrame } from '../core/timeline';
+import { buildScene, sourceTimeFor } from '../core/scene';
+import { DEFAULT_ZOOM, clamp, clampZoom, frameDuration, gapAt, snapToFrame } from '../core/timeline';
 import { ProjectRepository, derivedKeys } from '../storage/projectRepository';
 import { MediaManager } from '../engine/media/mediaManager';
 import { AudioPreview } from '../engine/audio/audioPreview';
-import { ImportError, generateFilmstrip, generatePeaks, probeFile, type Filmstrip } from '../engine/media/importer';
+import { ImportError, probeFile, type Filmstrip } from '../engine/media/importer';
+import { MediaJobs } from '../engine/media/mediaJobs';
+import { needsProxy } from '../engine/media/mediaTasks';
+import { VideoSource } from '../engine/media/sources';
+import { resolveTransform } from '../core/keyframes';
 import { renderScene } from '../engine/render/renderer';
 
 export type SaveStatus = 'saved' | 'dirty' | 'saving' | 'error';
@@ -39,6 +48,8 @@ export interface AssetPreview {
   thumbUrl?: string;
   filmstrip?: Filmstrip & { url: string };
   peaks?: Float32Array;
+  /** 0..1 while a low-resolution preview copy is being made. */
+  proxyProgress?: number;
 }
 
 interface Transaction {
@@ -49,11 +60,18 @@ interface Transaction {
 
 const AUTOSAVE_DELAY = 600;
 const THUMB_INTERVAL = 4000;
+/** How far ahead of a cut the next clip starts decoding. */
+const PREROLL_MS = 800;
+const PREROLL_CHECK_MS = 200;
+const IDLE_CHECK_MS = 5000;
+const FREEZE_DURATION: TimeMs = 3000;
 
 export class Editor {
   // ---- reactive state ------------------------------------------------------
   readonly project: ShallowRef<Project>;
   readonly selection = shallowRef<Id[]>([]);
+  /** Empty space selected on a track. Selecting clips clears it. */
+  readonly selectedGap = shallowRef<{ trackId: Id; start: TimeMs; end: TimeMs } | null>(null);
   /** Playhead (ms). Updates every frame while playing. */
   readonly time = shallowRef<TimeMs>(0);
   /** Playhead throttled to ~10 Hz during playback (for heavy UI like the inspector). */
@@ -61,6 +79,8 @@ export class Editor {
   readonly playing = shallowRef(false);
   readonly zoom = shallowRef(DEFAULT_ZOOM);
   readonly snapping = shallowRef(true);
+  /** Replay the selected clips (or the whole project) when playback reaches the end. */
+  readonly looping = shallowRef(false);
   readonly saveStatus = shallowRef<SaveStatus>('saved');
   readonly imports = shallowRef<ImportJob[]>([]);
   readonly previews = shallowRef<Record<Id, AssetPreview>>({});
@@ -93,6 +113,11 @@ export class Editor {
   private lastSlow = 0;
   private disposed = false;
   private resyncTimer: ReturnType<typeof setTimeout> | null = null;
+  private idleTimer: ReturnType<typeof setInterval> | null = null;
+  private lastPreroll = 0;
+  /** Separate workers, so a long preview copy never holds up thumbnails and waveforms. */
+  private previewJobs = new MediaJobs();
+  private proxyJobs = new MediaJobs();
 
   constructor(
     project: Project,
@@ -105,6 +130,13 @@ export class Editor {
     };
     this.audio = new AudioPreview((id) => this.media.getBlob(id));
     void this.loadPreviews();
+    if (typeof window !== 'undefined') this.idleTimer = setInterval(() => this.releaseIdleDecoders(), IDLE_CHECK_MS);
+  }
+
+  private releaseIdleDecoders() {
+    const t = this.time.value;
+    const nodes = [...buildScene(this.project.value, t), ...buildScene(this.project.value, t + PREROLL_MS)];
+    this.media.releaseIdle(undefined, new Set(nodes.map((n) => n.clip.id)));
   }
 
   // ==========================================================================
@@ -189,6 +221,7 @@ export class Editor {
   private setProject(p: Project, markDirty = true) {
     const prev = this.project.value;
     this.project.value = p;
+    if (prev.clips !== p.clips || prev.tracks !== p.tracks) this.selectedGap.value = null;
     this.syncHistoryFlags();
     this.clampPlayheadAfterShrink(prev, p);
     if (prev.assets !== p.assets || prev.clips !== p.clips) {
@@ -278,9 +311,17 @@ export class Editor {
   // ==========================================================================
 
   select(ids: Id[]) {
+    this.selectedGap.value = null;
     const cur = this.selection.value;
     if (cur.length === ids.length && cur.every((id, i) => id === ids[i])) return;
     this.selection.value = ids;
+  }
+
+  /** Select the empty space at `time` on a track, if there is any. */
+  selectGap(trackId: Id, time: TimeMs) {
+    const locked = this.project.value.tracks.find((t) => t.id === trackId)?.locked;
+    const gap = locked ? null : gapAt(this.project.value, trackId, time);
+    this.selectedGap.value = gap && { trackId, ...gap };
   }
 
   toggleSelect(id: Id) {
@@ -339,6 +380,20 @@ export class Editor {
     }
   }
 
+  /** Go to where the selected clips start or end; with no selection, to where the project does. */
+  seekToEdge(edge: 'start' | 'end') {
+    const clips = this.selectedClips;
+    if (edge === 'start') this.seek(clips.length ? Math.min(...clips.map((c) => c.start)) : 0);
+    else this.seek(clips.length ? Math.max(...clips.map(clipEnd)) : this.duration);
+  }
+
+  /** Time range playback loops over: the selected clips, or everything. */
+  private get loopRange(): { start: TimeMs; end: TimeMs } {
+    const clips = this.selectedClips;
+    if (!clips.length) return { start: 0, end: this.duration };
+    return { start: Math.min(...clips.map((c) => c.start)), end: Math.max(...clips.map(clipEnd)) };
+  }
+
   stepFrames(n: number) {
     const fps = this.project.value.settings.fps;
     this.seek(snapToFrame(this.time.value, fps) + n * frameDuration(fps));
@@ -353,7 +408,10 @@ export class Editor {
     if (this.playing.value) return;
     const dur = this.duration;
     if (dur <= 0) return;
-    if (this.time.value >= dur - 1) this.setTime(0, true);
+    if (this.looping.value) {
+      const { start, end } = this.loopRange;
+      if (this.time.value < start || this.time.value >= end - 1) this.setTime(start, true);
+    } else if (this.time.value >= dur - 1) this.setTime(0, true);
     const ctx = this.audio.context();
     if (ctx && ctx.state !== 'running') void ctx.resume();
     const ctxStart = ctx ? ctx.currentTime + 0.06 : 0;
@@ -365,6 +423,10 @@ export class Editor {
       if (!this.playing.value || this.disposed) return;
       const t = this.clockTime();
       const end = this.duration;
+      if (this.looping.value && t >= this.loopRange.end) {
+        this.seek(this.loopRange.start);
+        return;
+      }
       if (t >= end) {
         this.pause();
         this.setTime(end, true);
@@ -373,6 +435,12 @@ export class Editor {
       if (t >= this.clock!.from) {
         this.setTime(t);
         for (const n of buildScene(this.project.value, t)) this.media.ensurePlaying(n);
+        // Start decoding the next clip before the cut, so it is ready the moment it appears.
+        const now = performance.now();
+        if (now - this.lastPreroll > PREROLL_CHECK_MS) {
+          this.lastPreroll = now;
+          for (const n of buildScene(this.project.value, t + PREROLL_MS)) this.media.ensurePlaying(n);
+        }
       }
       this.renderNow?.();
       this.raf = requestAnimationFrame(tick);
@@ -433,6 +501,7 @@ export class Editor {
           out.push(asset);
           this.imports.value = this.imports.value.filter((j) => j.id !== job.id);
           void this.generateTimelinePreviews(asset, file);
+          void this.generateProxy(asset, file);
         } catch (e) {
           const msg = e instanceof ImportError ? e.message : `Could not import "${file.name}": ${(e as Error).message || e}`;
           this.imports.value = this.imports.value.map((j) => (j.id === job.id ? { ...j, status: 'error', error: msg } : j));
@@ -452,14 +521,14 @@ export class Editor {
     const pid = this.project.value.id;
     try {
       if (asset.kind === 'video' && asset.durationMs) {
-        const strip = await generateFilmstrip(blob, asset.durationMs);
+        const strip = await this.previewJobs.run({ kind: 'filmstrip', blob, durationMs: asset.durationMs });
         if (strip) {
           await this.repo.putDerived(pid, derivedKeys.filmstrip(asset.id), strip);
           this.setPreview(asset.id, { filmstrip: { ...strip, url: URL.createObjectURL(strip.sprite) } });
         }
       }
       if (asset.kind === 'audio' || asset.hasAudio) {
-        const peaks = await generatePeaks(blob);
+        const peaks = await this.previewJobs.run({ kind: 'peaks', blob });
         if (peaks) {
           await this.repo.putDerived(pid, derivedKeys.peaks(asset.id), peaks);
           this.setPreview(asset.id, { peaks });
@@ -470,26 +539,46 @@ export class Editor {
     }
   }
 
+  /** Make a low-resolution copy of large videos for smoother previewing. Export always uses the original. */
+  private async generateProxy(asset: Asset, blob: Blob) {
+    if (!needsProxy(asset) || typeof Worker === 'undefined') return;
+    const pid = this.project.value.id;
+    this.setPreview(asset.id, { proxyProgress: 0 });
+    try {
+      const proxy = await this.proxyJobs.run({ kind: 'proxy', blob }, (fraction) => this.setPreview(asset.id, { proxyProgress: fraction }));
+      if (proxy && !this.disposed) {
+        await this.repo.putDerived(pid, derivedKeys.proxy(asset.id), proxy);
+        this.media.setProxy(asset.id, proxy);
+      }
+    } catch (e) {
+      if (!this.disposed) console.warn('[Editor] preview copy failed', e);
+    }
+    if (!this.disposed) this.setPreview(asset.id, { proxyProgress: undefined });
+  }
+
   /** Load cached thumbnails/filmstrips/peaks for all assets (regenerates missing ones). */
   private async loadPreviews() {
     const assets = Object.values(this.project.value.assets);
     await Promise.all(
       assets.map(async (a) => {
-        const [thumb, strip, peaks] = await Promise.all([
+        const [thumb, strip, peaks, proxy] = await Promise.all([
           this.repo.getDerived<Blob>(derivedKeys.assetThumb(a.id)),
           a.kind === 'video' ? this.repo.getDerived<Filmstrip>(derivedKeys.filmstrip(a.id)) : null,
           a.kind === 'audio' || a.hasAudio ? this.repo.getDerived<Float32Array>(derivedKeys.peaks(a.id)) : null,
+          needsProxy(a) ? this.repo.getDerived<Blob>(derivedKeys.proxy(a.id)) : null,
         ]);
         if (this.disposed) return;
+        if (proxy) this.media.setProxy(a.id, proxy);
         const patch: AssetPreview = {};
         if (thumb) patch.thumbUrl = URL.createObjectURL(thumb);
         if (strip) patch.filmstrip = { ...strip, url: URL.createObjectURL(strip.sprite) };
         if (peaks) patch.peaks = peaks;
         this.setPreview(a.id, patch);
         const missing = (a.kind === 'video' && !strip) || ((a.kind === 'audio' || a.hasAudio) && !peaks);
-        if (missing) {
+        if (missing || (needsProxy(a) && !proxy)) {
           const blob = await this.media.getBlob(a.id);
-          if (blob) void this.generateTimelinePreviews(a, blob);
+          if (blob && missing) void this.generateTimelinePreviews(a, blob);
+          if (blob && !proxy) void this.generateProxy(a, blob);
         }
       }),
     );
@@ -531,6 +620,57 @@ export class Editor {
     return clip.id;
   }
 
+  addShape(preset: ShapePreset, time = this.time.value): Id {
+    const p = this.project.value;
+    const clip = createShapeClip(p, p.tracks[0].id, time, preset);
+    this.apply(`Add ${preset.label.toLowerCase()}`, (proj) => cmd.insertClip(proj, clip, { trackId: proj.tracks[0].id, start: time }), [clip.id]);
+    return clip.id;
+  }
+
+  addSticker(emoji: string, time = this.time.value): Id {
+    const p = this.project.value;
+    const clip = createStickerClip(p, p.tracks[0].id, time, emoji);
+    this.apply('Add sticker', (proj) => cmd.insertClip(proj, clip, { trackId: proj.tracks[0].id, start: time }), [clip.id]);
+    return clip.id;
+  }
+
+  /** The left clip of the cut a transition should go on: from the selection, else the cut nearest the playhead. */
+  private cutForTransition(): Clip | null {
+    const p = this.project.value;
+    const unlockedVisual = (c: Clip) => p.tracks.find((t) => t.id === c.trackId)?.kind === 'visual' && !cmd.isClipLocked(p, c);
+    const selected = this.selectedClips.filter(unlockedVisual);
+    const leftOfSelected = selected.find((c) => clipAfter(p, c));
+    if (leftOfSelected) return leftOfSelected;
+    const all = Object.values(p.clips).filter(unlockedVisual);
+    const beforeSelected = all.find((c) => selected.includes(clipAfter(p, c)!));
+    if (beforeSelected) return beforeSelected;
+    const cuts = all.filter((c) => clipAfter(p, c));
+    const distance = (c: Clip) => Math.abs(clipEnd(c) - this.time.value);
+    return cuts.sort((a, b) => distance(a) - distance(b))[0] ?? null;
+  }
+
+  /** Put a transition on \`clipId\`'s cut, or find a cut. Keeps the length of one already there. */
+  setTransition(type: TransitionType, clipId?: Id): boolean {
+    const clip = clipId ? this.project.value.clips[clipId] : this.cutForTransition();
+    if (!clip || !clipAfter(this.project.value, clip)) {
+      this.toast('Place two clips next to each other on a track to add a transition');
+      return false;
+    }
+    const duration = ('transition' in clip && clip.transition?.duration) || DEFAULT_TRANSITION_DURATION;
+    this.apply('Transition', (p) => cmd.updateClip(p, clip.id, { transition: { type, duration } } as never), [clip.id]);
+    return true;
+  }
+
+  /** Apply a filter to the selected clips that can show one. */
+  applyFilter(filter: ClipFilter) {
+    const ids = this.selectedClips.filter((c) => 'transform' in c && !(c.type === 'media' && (c.audioOnly || this.project.value.assets[c.assetId]?.kind === 'audio'))).map((c) => c.id);
+    if (!ids.length) {
+      this.toast('Select a clip to apply a filter');
+      return;
+    }
+    this.apply('Filter', (p) => ids.reduce((acc, id) => cmd.updateClip(acc, id, { filter } as never), p));
+  }
+
   splitAtPlayhead() {
     const t = snapToFrame(this.time.value, this.project.value.settings.fps);
     const sel = this.selection.value;
@@ -545,6 +685,11 @@ export class Editor {
   }
 
   deleteSelection(ripple = false) {
+    const gap = this.selectedGap.value;
+    if (gap) {
+      this.apply('Delete gap', (p) => cmd.closeGap(p, gap.trackId, gap.start));
+      return;
+    }
     const ids = this.selection.value;
     if (!ids.length) return;
     if (ids.every((id) => cmd.isClipLocked(this.project.value, this.project.value.clips[id]))) {
@@ -585,6 +730,50 @@ export class Editor {
       return r.project;
     });
     this.select(newIds);
+  }
+
+  setClipSpeed(clipId: Id, speed: number) {
+    this.apply('Speed', (p) => cmd.setClipSpeed(p, clipId, speed));
+  }
+
+  /** Move a video clip's sound to its own clip on an audio track. */
+  separateAudio(clipId: Id) {
+    let newId: Id | null = null;
+    this.apply('Separate audio', (p) => {
+      const r = cmd.separateAudio(p, clipId);
+      newId = r.newId;
+      return r.project;
+    });
+    if (newId) this.select([newId]);
+  }
+
+  /** Hold the frame at the playhead as a still inserted into the clip. */
+  async freezeFrame(clipId: Id) {
+    const clip = this.project.value.clips[clipId];
+    const time = this.time.value;
+    if (clip?.type !== 'media' || time < clip.start || time >= clipEnd(clip)) {
+      this.toast('Move the playhead over the clip to freeze a frame');
+      return;
+    }
+    const blob = await this.media.getBlob(clip.assetId);
+    if (!blob) return;
+    const source = await VideoSource.create(blob, Infinity);
+    let image: Blob;
+    try {
+      await source.seek(sourceTimeFor(clip, this.project.value.assets[clip.assetId], time));
+      const canvas = new OffscreenCanvas(source.width, source.height);
+      const frame = source.frameAt(sourceTimeFor(clip, this.project.value.assets[clip.assetId], time));
+      if (!frame) return;
+      canvas.getContext('2d')!.drawImage(frame, 0, 0);
+      image = await canvas.convertToBlob({ type: 'image/png' });
+    } finally {
+      source.dispose();
+    }
+    const [asset] = await this.importFiles([new File([image], `${clip.name} (frame).png`, { type: 'image/png' })]);
+    if (!asset) return;
+    const p = this.project.value;
+    const still = { ...createMediaClip(p, asset, clip.trackId, time), duration: FREEZE_DURATION, transform: resolveTransform(clip, time) };
+    this.apply('Freeze frame', (proj) => cmd.insertStill(proj, clip.id, time, still), [still.id]);
   }
 
   /** Set transform values on a clip at the playhead (auto-keys animated props). */
@@ -635,6 +824,9 @@ export class Editor {
 
   async dispose() {
     this.pause();
+    if (this.idleTimer) clearInterval(this.idleTimer);
+    this.previewJobs.dispose();
+    this.proxyJobs.dispose();
     await this.save();
     this.disposed = true;
     if (this.resyncTimer) clearTimeout(this.resyncTimer);

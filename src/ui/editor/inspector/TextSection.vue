@@ -74,6 +74,16 @@ onBeforeUnmount(() => {
       </label>
       <input v-if="clip.style.background" type="color" class="swatch" :value="clip.style.background.startsWith('#') ? clip.style.background : '#000000'" @input="liveStyle({ background: ($event.target as HTMLInputElement).value })" @change="editor.commit()" />
     </div>
+    <div class="colors">
+      <label>
+        <input type="checkbox" :checked="!!clip.style.shadowColor" data-testid="text-shadow" @change="style(($event.target as HTMLInputElement).checked ? { shadowColor: '#000000', shadowBlur: clip.style.shadowBlur || 12 } : { shadowColor: '' })" />
+        Shadow
+      </label>
+      <template v-if="clip.style.shadowColor">
+        <input type="color" class="swatch" :value="clip.style.shadowColor" @input="liveStyle({ shadowColor: ($event.target as HTMLInputElement).value })" @change="editor.commit()" />
+        <NumberField :model-value="clip.style.shadowBlur ?? 0" label="Blur" :min="0" :max="200" @update:model-value="(v: number) => style({ shadowBlur: Math.round(v) })" />
+      </template>
+    </div>
   </div>
 </template>
 

@@ -105,7 +105,7 @@ function draw() {
   renderScene(ctx, p.settings, visible, (n) => editor.media.frameFor(n), { scale: renderScale });
   if (!editor.playing.value) {
     // Decode exact frames for the paused playhead, then redraw once they are ready.
-    const key = `${t}|${nodes.map((n) => n.clip.id + ':' + n.sourceTime).join(',')}`;
+    const key = `${editor.media.generation}|${t}|${nodes.map((n) => n.clip.id + ':' + n.sourceTime).join(',')}`;
     if (key !== preparingKey) {
       preparingKey = key;
       void editor.media.prepare(nodes).then(() => {
@@ -207,14 +207,21 @@ function eventToProject(e: PointerEvent | MouseEvent | DragEvent): Point {
   return { x: (e.clientX - r.left) / view.value.scale, y: (e.clientY - r.top) / view.value.scale };
 }
 
-function pickNode(p: Point): SceneNode | null {
+/** Unlocked clips under a point, topmost first. */
+function nodesAt(p: Point): SceneNode[] {
   const nodes = buildScene(editor.project.value, sceneTime(editor.time.value));
   const locked = new Set(editor.project.value.tracks.filter((t) => t.locked).map((t) => t.id));
+  return nodes.filter((n) => !locked.has(n.clip.trackId) && hitTest(n.transform, p, 4 / view.value.scale)).reverse();
+}
+
+function pickNode(p: Point): SceneNode | null {
   // Prefer already-selected clip under the cursor, so overlapping clips stay draggable.
   const sel = new Set(editor.selection.value);
-  const hits = nodes.filter((n) => !locked.has(n.clip.trackId) && hitTest(n.transform, p, 4 / view.value.scale));
-  return hits.reverse().sort((a, b) => Number(sel.has(b.clip.id)) - Number(sel.has(a.clip.id)))[0] ?? null;
+  return nodesAt(p).sort((a, b) => Number(sel.has(b.clip.id)) - Number(sel.has(a.clip.id)))[0] ?? null;
 }
+
+/** Presses since a press last selected something new, so a double-click can tell who selected the clip. */
+let pressesOnSelected = 0;
 
 function drag(e: PointerEvent, label: string, onMove: (ev: PointerEvent) => void, threshold = 0, onClick?: () => void) {
   pointerDrag(e, overlay.value!, {
@@ -236,10 +243,12 @@ function onPointerDown(e: PointerEvent) {
   const p = eventToProject(e);
   const node = pickNode(p);
   if (!node) {
+    pressesOnSelected = 0;
     editor.select([]);
     return;
   }
   const id = node.clip.id;
+  pressesOnSelected = editor.selection.value.includes(id) ? pressesOnSelected + 1 : 0;
   if (e.shiftKey || e.metaKey || e.ctrlKey) {
     editor.toggleSelect(id);
     return;
@@ -306,8 +315,18 @@ function onHandleDown(e: PointerEvent, node: SceneNode, handle: Handle) {
   });
 }
 
+/**
+ * On a clip that was already selected, a double-click selects the one below it, wrapping to the top.
+ * On a clip this double-click just selected, or with nothing below, it edits text in place.
+ */
 function onDblClick(e: MouseEvent) {
-  const node = pickNode(eventToProject(e));
+  const hits = nodesAt(eventToProject(e));
+  const i = hits.findIndex((n) => editor.selection.value.includes(n.clip.id));
+  if (i >= 0 && hits.length > 1 && pressesOnSelected > 1) {
+    editor.select([hits[(i + 1) % hits.length].clip.id]);
+    return;
+  }
+  const node = hits[Math.max(i, 0)];
   if (node?.clip.type === 'text') {
     editor.select([node.clip.id]);
     startTextEdit(node.clip.id);
@@ -329,8 +348,8 @@ const textEditorStyle = computed(() => {
   return {
     left: t.x * k + 'px',
     top: t.y * k + 'px',
-    width: t.width * t.scale * k + 'px',
-    transform: `translate(-50%, -50%) rotate(${t.rotation}deg)`,
+    width: t.width * k + 'px',
+    transform: `translate(-50%, -50%) rotate(${t.rotation}deg) scale(${t.scale})`,
     font: `${s.italic ? 'italic ' : ''}${s.fontWeight} ${s.fontSize * k}px/${s.lineHeight} ${s.fontFamily}`,
     color: s.color,
     textAlign: s.align,

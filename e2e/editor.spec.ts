@@ -6,6 +6,7 @@ test.describe('projects', () => {
   test('create, rename, duplicate and delete', async ({ page }) => {
     await createProject(page, 'Alpha');
     await page.getByTestId('project-name').click();
+    await expect(page.locator('input:focus')).toBeVisible();
     await page.keyboard.press('ControlOrMeta+a');
     await page.keyboard.type('Beta');
     await page.keyboard.press('Enter');

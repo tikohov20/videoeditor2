@@ -149,21 +149,57 @@ thumbnail. The original `File` is stored as a Blob in IndexedDB. In the backgrou
 then generates a **filmstrip** sprite (≤ 60 tiles) for video and **waveform peaks** (50/s) for
 audio. Both are cached in the `derived` store and regenerated if missing.
 
-## 6. Export (`engine/export/exporter.ts`)
+## 6. Export (`engine/export/`)
 
-```text
-for each frame i:
-  t = from + i / fps
-  nodes = buildScene(project, t)
-  frames = await exact frames (VideoSource.exactFrame decodes sequentially)
-  renderScene(offscreenCtx, …)
-  await CanvasSource.add(i / fps)     ← mediabunny encodes with WebCodecs (backpressure-aware)
-audio: mixed in 10 s windows with OfflineAudioContext → AudioBufferSource
-finalize → Blob → download
-```
+The frame loop runs in a worker (`export.worker.ts` -> `renderExport.ts`), so the editor stays
+responsive: for each output frame it builds the scene, decodes exact source frames with sequential
+`VideoSource`s (closed as soon as their clip ends), draws with `renderScene` on an `OffscreenCanvas`
+and encodes.
 
-Codec selection uses `getFirstEncodableVideoCodec(['avc','hevc','vp9','av1'])` and falls back to
-WebM (VP9/VP8) when MP4-compatible encoders are missing. Audio uses AAC when available, else Opus.
+`OfflineAudioContext` and `AudioBuffer` do not exist in workers, so sound is mixed on the main thread
+(`audioMix.ts`) and sent over as samples, one 10-second window at a time. Sound and picture enter the
+muxer together, so it never has to hold a whole track back. `exporter.ts` is the main-thread side.
+
+The output is built in memory and downloaded, or, when the user picks a file first
+(`showSaveFilePicker`), streamed to disk while it renders. A streamed MP4 has its index at the end.
+
+## 6a. GPU and threads
+
+- **Decoding and encoding** use WebCodecs, which the browser runs off the main thread and on hardware
+  where it can.
+- **Compositing** uses Canvas 2D, which browsers already draw on the GPU, for plain clips.
+- **Filters and transitions** use WebGL2 (`engine/render/effects.ts`). `renderScene` draws such a clip
+  to a transparent frame-sized layer, runs it through shaders, and draws the result back. This is
+  synchronous and also works in the export worker. Without WebGL2, filters are skipped and every
+  transition becomes a plain cross-fade.
+- **Workers:** export, filmstrips, waveform peaks and preview copies (`media.worker.ts`). The preview
+  compositor stays on the main thread because the overlay, hit testing and inline text editing are
+  synchronous with what it draws, and decoding is already off-thread.
+- **Preview copies:** videos longer than 1280 px on a side get a 1280 px, 30 fps H.264 copy with a
+  keyframe every second (`mediaTasks.ts`, stored as derived data). Preview swaps to it when playback
+  next stops; export always reads the original.
+
+## 6b. Transitions and filters
+
+`VisualClipBase.transition` belongs to the left clip of a cut and is active only while another clip
+starts exactly where it ends, so moving clips switches it off and on without losing it. It is centered
+on the cut and limited by the shorter clip (`transitionSpan`). No clip overlaps another in the document:
+`buildScene` emits both clips as adjacent nodes with `blend` set, evaluating each slightly outside its
+own range. The outgoing clip shows the source frames after its out point (or holds the last frame), and
+the incoming one the frames before its in point (or holds the first). Sound still cuts hard.
+
+To add a transition: add it to `TransitionType` and `TRANSITION_TYPES`, and add a branch at the same
+index in the `TRANSITION` shader. `VisualClipBase.filter` holds neutral-by-default values; presets are
+just values (`FILTER_PRESETS`), and new adjustments go in `ClipFilter`, the `COLOR` shader and
+`FilterSection.vue`.
+
+## 6c. Speed (`engine/audio/`)
+
+`MediaClip.speed` is source seconds per timeline second. Everything converting between the two goes
+through `clipSpeed` (`sourceTimeFor`, `buildAudioPlan`, split, trim, `maxClipDuration`, the filmstrip
+and the waveform). `clipAudioChunks` is the one path from a clip to scheduled audio, shared by preview
+and export. With `keepPitch` (the default) it runs `TimeStretcher` (WSOLA); otherwise it raises
+`playbackRate`, which also changes pitch.
 
 ## 7. Storage (`storage/`)
 

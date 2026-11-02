@@ -1,5 +1,6 @@
 import * as cmd from '../../src/core/commands';
-import { createMediaClip, createProject, createTextClip, clipsOnTrack, projectDuration } from '../../src/core/project';
+import { FILTER_PRESETS, SHAPE_PRESETS, isNeutralFilter, sameFilter, transitionSpan, createMediaClip, createProject, createShapeClip, createStickerClip, createTextClip, clipsOnTrack, fadeFactor, maxClipDuration, projectDuration } from '../../src/core/project';
+import { buildAudioPlan, buildScene, sourceTimeFor } from '../../src/core/scene';
 import type { MediaClip, Project, TextClip } from '../../src/core/types';
 import { makeAsset, projectWith } from './fixtures';
 
@@ -13,6 +14,281 @@ function assertNoOverlaps(project: Project) {
     }
   }
 }
+
+describe('clip speed', () => {
+  it('keeps the same source, so length changes and keyframes stretch with it', () => {
+    const { project, clipIds } = projectWith('video', [{ start: 0 }]);
+    const id = clipIds[0];
+    const d = project.clips[id].duration;
+    const keyed = cmd.toggleKeyframe(project, id, 'opacity', 1000);
+    const p = cmd.setClipSpeed(keyed, id, 2);
+    expect(p.clips[id].duration).toBe(d / 2);
+    expect(media(p, id).keyframes.opacity![0].time).toBe(500);
+    expect(sourceTimeFor(p.clips[id], makeAsset('video'), d / 2 - 1)).toBeCloseTo(d - 2);
+  });
+
+  it('pushes later clips right when slowing down, and leaves them when speeding up', () => {
+    const { project, clipIds } = projectWith('image', [{ start: 0 }, { start: 5000 }]);
+    const d = project.clips[clipIds[0]].duration;
+    const slow = cmd.setClipSpeed(project, clipIds[0], 0.5);
+    expect(slow.clips[clipIds[0]].duration).toBe(d * 2);
+    expect(slow.clips[clipIds[1]].start).toBe(d * 2);
+    assertNoOverlaps(slow);
+    expect(cmd.setClipSpeed(project, clipIds[0], 2).clips[clipIds[1]].start).toBe(5000);
+  });
+
+  it('clamps to the supported range and refuses locked clips', () => {
+    const { project, clipIds, trackId } = projectWith('video', [{ start: 0 }]);
+    expect(media(cmd.setClipSpeed(project, clipIds[0], 100), clipIds[0]).speed).toBe(4);
+    expect(media(cmd.setClipSpeed(project, clipIds[0], 0), clipIds[0]).speed).toBe(0.25);
+    expect(cmd.setClipSpeed(project, clipIds[0], 1)).toBe(project);
+    const locked = cmd.updateTrack(project, trackId, { locked: true });
+    expect(cmd.setClipSpeed(locked, clipIds[0], 2)).toBe(locked);
+  });
+
+  it('split and trim count in source time', () => {
+    const { project, clipIds } = projectWith('video', [{ start: 0 }]);
+    const id = clipIds[0];
+    const p = cmd.setClipSpeed(project, id, 2);
+    const { project: cut, newId } = cmd.splitClip(p, id, 1000);
+    expect(media(cut, newId!).sourceStart).toBe(2000);
+    const trimmed = cmd.trimStart(p, id, 500);
+    expect(media(trimmed, id).sourceStart).toBe(1000);
+    // Trimming back out stops where the source begins.
+    expect(media(cmd.trimStart(trimmed, id, 0), id).sourceStart).toBe(0);
+    expect(cmd.trimEnd(p, id, 1e9).clips[id].duration).toBe(p.clips[id].duration);
+    expect(maxClipDuration(p, p.clips[id])).toBe(p.clips[id].duration);
+  });
+
+  it('plans audio through the speed', () => {
+    const { project, clipIds } = projectWith('video', [{ start: 0 }]);
+    const withAudio = { ...project, assets: Object.fromEntries(Object.entries(project.assets).map(([k, a]) => [k, { ...a, hasAudio: true }])) };
+    const p = cmd.setClipSpeed(withAudio, clipIds[0], 2);
+    const [node] = buildAudioPlan(p, 1000);
+    expect(node.speed).toBe(2);
+    expect(node.sourceOffset).toBe(2);
+  });
+});
+
+describe('fades', () => {
+  it('multiply opacity at the edges only', () => {
+    const { project, clipIds } = projectWith('image', [{ start: 0 }]);
+    const c = project.clips[clipIds[0]];
+    const p = cmd.updateClip(project, c.id, { fadeIn: 1000, fadeOut: 1000 });
+    const faded = p.clips[c.id];
+    expect(fadeFactor(faded, 0)).toBe(0);
+    expect(fadeFactor(faded, 500)).toBe(0.5);
+    expect(fadeFactor(faded, 2000)).toBe(1);
+    expect(fadeFactor(faded, c.duration - 250)).toBe(0.25);
+    expect(buildScene(p, 500)[0].transform.opacity).toBe(0.5);
+    expect(buildScene(p, 0)).toHaveLength(0);
+    // The stored value is untouched, so the inspector still shows what the user set.
+    expect(p.clips[c.id].transform).toBe(c.transform);
+  });
+
+  it('do not appear at a cut', () => {
+    const { project, clipIds } = projectWith('image', [{ start: 0 }]);
+    const p = cmd.updateClip(project, clipIds[0], { fadeIn: 500, fadeOut: 500 });
+    const { project: cut, newId } = cmd.splitClip(p, clipIds[0], 2000);
+    expect(cut.clips[clipIds[0]].fadeIn).toBe(500);
+    expect(cut.clips[clipIds[0]].fadeOut).toBeUndefined();
+    expect(cut.clips[newId!].fadeIn).toBeUndefined();
+    expect(cut.clips[newId!].fadeOut).toBe(500);
+  });
+});
+
+describe('separateAudio', () => {
+  const withSound = () => {
+    const made = projectWith('video', [{ start: 1000 }]);
+    const project = { ...made.project, assets: Object.fromEntries(Object.entries(made.project.assets).map(([k, a]) => [k, { ...a, hasAudio: true }])) };
+    return { ...made, project };
+  };
+
+  it('silences the video and adds its sound on an audio track', () => {
+    const { project, clipIds } = withSound();
+    const { project: p, newId } = cmd.separateAudio(project, clipIds[0]);
+    const sound = media(p, newId!);
+    expect(media(p, clipIds[0]).volume).toBe(0);
+    expect(sound.audioOnly).toBe(true);
+    expect(sound.start).toBe(1000);
+    expect(p.tracks.find((t) => t.id === sound.trackId)!.kind).toBe('audio');
+    // It plays as sound, not as a second picture.
+    expect(buildScene(p, 1500).map((n) => n.clip.id)).toEqual([clipIds[0]]);
+    expect(buildAudioPlan(p, 0).map((n) => n.clip.id)).toEqual([newId]);
+  });
+
+  it('only moves between audio tracks afterwards', () => {
+    const { project, clipIds, trackId } = withSound();
+    const { project: p, newId } = cmd.separateAudio(project, clipIds[0]);
+    expect(cmd.moveClip(p, newId!, 0, trackId)).toBe(p);
+    expect(cmd.trackKindForClip(p, p.clips[newId!])).toBe('audio');
+  });
+
+  it('does nothing without separable sound, or twice', () => {
+    const { project, clipIds } = projectWith('image', [{ start: 0 }]);
+    expect(cmd.separateAudio(project, clipIds[0]).newId).toBeNull();
+    const s = withSound();
+    const once = cmd.separateAudio(s.project, s.clipIds[0]).project;
+    expect(cmd.separateAudio(once, s.clipIds[0]).newId).toBeNull();
+  });
+});
+
+describe('insertStill', () => {
+  it('cuts the clip and moves everything after the cut right', () => {
+    const { project, asset, clipIds, trackId } = projectWith('video', [{ start: 0 }]);
+    const d = project.clips[clipIds[0]].duration;
+    const still = { ...createMediaClip(project, asset, trackId, 0), duration: 3000 };
+    const p = cmd.insertStill(project, clipIds[0], 2000, still);
+    const clips = clipsOnTrack(p, trackId);
+    expect(clips.map((c) => c.start)).toEqual([0, 2000, 5000]);
+    expect(clips[1].id).toBe(still.id);
+    expect(clips[0].duration + clips[2].duration).toBe(d);
+    assertNoOverlaps(p);
+  });
+});
+
+describe('shape clips', () => {
+  it('every preset starts visible and inside the frame', () => {
+    const project = createProject('S');
+    for (const preset of SHAPE_PRESETS) {
+      const c = createShapeClip(project, project.tracks[0].id, 0, preset);
+      expect(c.fill !== '' || c.strokeWidth > 0).toBe(true);
+      expect(c.transform.width).toBeLessThanOrEqual(project.settings.width);
+      expect(c.transform.height).toBeGreaterThan(0);
+      // Sizes are rounded to whole pixels, which moves a thin line's ratio slightly.
+      expect(Math.abs(c.transform.width / c.transform.height / preset.aspect - 1)).toBeLessThan(0.05);
+    }
+  });
+
+  it('are edited and cut like any clip', () => {
+    const project = createProject('S');
+    const trackId = project.tracks[0].id;
+    const shape = createShapeClip(project, trackId, 0, SHAPE_PRESETS[0]);
+    const p = cmd.insertClip(project, shape, { trackId });
+    expect(buildScene(p, 100)[0].clip.id).toBe(shape.id);
+    const { project: cut, newId } = cmd.splitClip(p, shape.id, 1000);
+    expect(cut.clips[newId!]).toMatchObject({ type: 'shape', shape: 'rectangle', fill: shape.fill });
+    expect(cmd.setClipSpeed(p, shape.id, 2)).toBe(p);
+    expect(cmd.trackKindForClip(p, shape)).toBe('visual');
+  });
+
+  it('a sticker is text in a square box', () => {
+    const project = createProject('S');
+    const c = createStickerClip(project, project.tracks[0].id, 0, '⭐');
+    expect(c.type).toBe('text');
+    expect(c.transform.width).toBe(c.transform.height);
+  });
+});
+
+describe('transitions', () => {
+  function pair(transition = { type: 'dissolve' as const, duration: 1000 }) {
+    const { project, clipIds } = projectWith('image', [{ start: 0 }, { start: 5000 }]);
+    return { project: cmd.updateClip(project, clipIds[0], { transition } as never), a: clipIds[0], b: clipIds[1] };
+  }
+
+  it('gives two blending nodes only within the window around the cut', () => {
+    const { project, a, b } = pair();
+    expect(buildScene(project, 4400).map((n) => n.clip.id)).toEqual([a]);
+    const mid = buildScene(project, 5000);
+    expect(mid.map((n) => n.clip.id)).toEqual([a, b]);
+    expect(mid.map((n) => n.blend?.side)).toEqual(['from', 'to']);
+    expect(mid[0].blend?.progress).toBe(0.5);
+    expect(buildScene(project, 4500)[0].blend?.progress).toBe(0);
+    expect(buildScene(project, 5500).map((n) => n.clip.id)).toEqual([b]);
+  });
+
+  it('does nothing while no clip touches the end', () => {
+    const { project, a, b } = pair();
+    const apart = cmd.moveClip(project, b, 9000);
+    expect(buildScene(apart, 5000).map((n) => n.clip.id)).toEqual([]);
+    expect(buildScene(apart, 4900).map((n) => n.clip.id)).toEqual([a]);
+  });
+
+  it('is limited by the shorter clip', () => {
+    const { project, a, b } = pair({ type: 'dissolve', duration: 3000 });
+    const short = cmd.trimEnd(project, b, 5400);
+    const span = transitionSpan(short, short.clips[a])!;
+    expect(span.end - span.start).toBe(400);
+  });
+
+  it('shows source frames beyond the cut, but never before the file starts', () => {
+    const { project, clipIds } = projectWith('video', [{ start: 0, duration: 4000 }, { start: 4000, duration: 4000 }]);
+    const p = cmd.updateClip(project, clipIds[0], { transition: { type: 'dissolve', duration: 1000 } } as never);
+    const [before, onNext] = buildScene(p, 3800);
+    expect(before.sourceTime).toBe(3800);
+    expect(onNext.sourceTime).toBe(0);
+    expect(buildScene(p, 4200)[0].sourceTime).toBe(4200);
+  });
+
+  it('stays at the far end of a clip that is split', () => {
+    const { project, a } = pair();
+    const { project: cut, newId } = cmd.splitClip(project, a, 2000);
+    expect((cut.clips[a] as MediaClip).transition).toBeUndefined();
+    expect((cut.clips[newId!] as MediaClip).transition?.type).toBe('dissolve');
+  });
+
+  it('is hidden with its track', () => {
+    const { project } = pair();
+    expect(buildScene(cmd.updateTrack(project, project.tracks[0].id, { hidden: true }), 5000)).toEqual([]);
+  });
+});
+
+describe('filters', () => {
+  it('recognises neutral and matching filters', () => {
+    expect(isNeutralFilter(undefined)).toBe(true);
+    expect(isNeutralFilter({ blur: 0 })).toBe(true);
+    expect(isNeutralFilter({ blur: 1 })).toBe(false);
+    expect(sameFilter({ saturation: -1, blur: 0 }, { saturation: -1 })).toBe(true);
+    expect(sameFilter({}, { saturation: -1 })).toBe(false);
+    expect(FILTER_PRESETS[0].filter).toEqual({});
+  });
+
+  it('survive a cut on both halves', () => {
+    const { project, clipIds } = projectWith('image', [{ start: 0 }]);
+    const p = cmd.updateClip(project, clipIds[0], { filter: { sepia: 1 } } as never);
+    const { project: cut, newId } = cmd.splitClip(p, clipIds[0], 2000);
+    expect(media(cut, clipIds[0]).filter).toEqual({ sepia: 1 });
+    expect(media(cut, newId!).filter).toEqual({ sepia: 1 });
+  });
+});
+
+describe('closeGap', () => {
+  it('slides later clips on the track left and leaves earlier ones alone', () => {
+    const { project, clipIds, trackId } = projectWith('image', [{ start: 0 }, { start: 8000 }, { start: 20000 }]);
+    const d = project.clips[clipIds[0]].duration;
+    const p = cmd.closeGap(project, trackId, d + 1);
+    expect(p.clips[clipIds[0]].start).toBe(0);
+    expect(p.clips[clipIds[1]].start).toBe(d);
+    expect(p.clips[clipIds[2]].start).toBe(20000 - (8000 - d));
+    assertNoOverlaps(p);
+  });
+
+  it('closes the space before the first clip', () => {
+    const { project, clipIds, trackId } = projectWith('image', [{ start: 3000 }]);
+    expect(cmd.closeGap(project, trackId, 100).clips[clipIds[0]].start).toBe(0);
+  });
+
+  it('does nothing over a clip, past the last clip or on a locked track', () => {
+    const { project, trackId } = projectWith('image', [{ start: 3000 }]);
+    expect(cmd.closeGap(project, trackId, 3100)).toBe(project);
+    expect(cmd.closeGap(project, trackId, 1e7)).toBe(project);
+    const locked = cmd.updateTrack(project, trackId, { locked: true });
+    expect(cmd.closeGap(locked, trackId, 100)).toBe(locked);
+  });
+});
+
+describe('moveClipsNearest', () => {
+  it('moves by the delta when free, and to the closest fit when blocked', () => {
+    const { project, clipIds } = projectWith('image', [{ start: 0 }, { start: 50000 }]);
+    const d = project.clips[clipIds[0]].duration;
+    expect(cmd.moveClipsNearest(project, [clipIds[0]], 1000).clips[clipIds[0]].start).toBe(1000);
+    const p = cmd.moveClipsNearest(project, [clipIds[0]], 50000 - d + d / 4);
+    expect(p.clips[clipIds[0]].start).toBe(50000 - d);
+    const past = cmd.moveClipsNearest(project, [clipIds[0]], 50000 + d / 4);
+    expect(past.clips[clipIds[0]].start).toBe(50000 + d);
+    assertNoOverlaps(past);
+  });
+});
 
 describe('immutability', () => {
   it('returns the same reference for no-op commands', () => {

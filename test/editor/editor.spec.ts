@@ -17,6 +17,16 @@ async function setup(build?: (p: Project) => Project) {
   return { editor, repo };
 }
 
+/** One image clip with empty space before it. */
+async function gapEditor() {
+  const a = makeAsset('image');
+  const base = cmd.addAsset(createProject('E'), a);
+  const trackId = base.tracks[0].id;
+  const clip = createMediaClip(base, a, trackId, 2000);
+  const { editor } = await setup(() => cmd.insertClip(base, clip, { trackId, start: 2000 }));
+  return { editor, id: clip.id, trackId };
+}
+
 function withImage(p: Project) {
   const a = makeAsset('image');
   return cmd.addAsset(p, a);
@@ -127,6 +137,36 @@ describe('Editor timeline actions', () => {
     expect((editor.project.value.clips[id] as MediaClip).transform.x).toBe(x0 + 10);
     editor.undo();
     expect((editor.project.value.clips[id] as MediaClip).transform.x).toBe(x0);
+  });
+
+  it('seeks to the selected clip edges, or the project edges without a selection', async () => {
+    const { editor, id } = await gapEditor();
+    const c = editor.project.value.clips[id];
+    editor.select([id]);
+    editor.seekToEdge('end');
+    expect(editor.time.value).toBe(c.start + c.duration);
+    editor.seekToEdge('start');
+    expect(editor.time.value).toBe(c.start);
+    editor.select([]);
+    editor.seekToEdge('end');
+    expect(editor.time.value).toBe(editor.duration);
+    editor.seekToEdge('start');
+    expect(editor.time.value).toBe(0);
+  });
+
+  it('deletes a selected gap in one undo step; selecting a clip clears the gap', async () => {
+    const { editor, id, trackId } = await gapEditor();
+    const start = editor.project.value.clips[id].start;
+    editor.selectGap(trackId, 1);
+    expect(editor.selectedGap.value).toEqual({ trackId, start: 0, end: start });
+    editor.select([id]);
+    expect(editor.selectedGap.value).toBeNull();
+    editor.selectGap(trackId, 1);
+    editor.deleteSelection();
+    expect(editor.project.value.clips[id].start).toBe(0);
+    expect(editor.selectedGap.value).toBeNull();
+    editor.undo();
+    expect(editor.project.value.clips[id].start).toBe(start);
   });
 
   it('jumps between cut points', async () => {

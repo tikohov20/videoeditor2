@@ -2,14 +2,22 @@
 import { computed, ref } from 'vue';
 import Modal from '../components/Modal.vue';
 import { dragExited } from './pointerDrag';
-import { AudioLines, Film, Image as ImageIcon, Loader2, Plus, Square, Trash2, Type, Upload, AlertTriangle } from '@lucide/vue';
+import { AudioLines, Blend, Film, Image as ImageIcon, Loader2, Plus, Square, Trash2, Type, Upload, AlertTriangle, Wand2 } from '@lucide/vue';
 import { ASSET_DRAG_TYPE, useEditor } from './context';
 import { ACCEPTED_FILE_TYPES } from '../../engine/media/importer';
 import { formatDuration } from '../../core/timeline';
+import { FILTER_PRESETS, SHAPE_PRESETS, TRANSITION_TYPES, sameFilter } from '../../core/project';
+import ShapeIcon from './ShapeIcon.vue';
+import EffectThumb from './EffectThumb.vue';
 import type { Asset } from '../../core/types';
 
 const editor = useEditor();
-const tab = ref<'media' | 'text' | 'elements'>('media');
+const tab = ref<'media' | 'text' | 'elements' | 'transitions' | 'filters'>('media');
+/** Filter of the one selected clip, to mark its preset. */
+const selectedFilter = computed(() => {
+  const clips = editor.selectedClips;
+  return clips.length === 1 && 'filter' in clips[0] ? clips[0].filter : undefined;
+});
 const dragging = ref(false);
 const fileInput = ref<HTMLInputElement | null>(null);
 
@@ -59,6 +67,8 @@ const TEXT_PRESETS = [
 ];
 const COLORS = ['#000000', '#ffffff', '#1e293b', '#4f8cff', '#f05252', '#3ccf91', '#f5a524', '#a855f7'];
 
+const STICKERS = ['😀', '😂', '😍', '😎', '🤔', '😱', '👍', '👎', '👉', '👏', '🙌', '🔥', '⭐', '❤️', '💯', '🎉', '✅', '❌', '⚠️', '❓', '💡', '⚡', '📌', '🎵'];
+
 function addTextPreset(p: (typeof TEXT_PRESETS)[number]) {
   editor.addText(p.text, editor.time.value, p.style);
 }
@@ -75,6 +85,8 @@ const errors = computed(() => {
       <button role="tab" :class="{ active: tab === 'media' }" @click="tab = 'media'"><Film :size="15" /> Media</button>
       <button role="tab" :class="{ active: tab === 'text' }" @click="tab = 'text'"><Type :size="15" /> Text</button>
       <button role="tab" :class="{ active: tab === 'elements' }" @click="tab = 'elements'"><Square :size="15" /> Elements</button>
+      <button role="tab" :class="{ active: tab === 'transitions' }" @click="tab = 'transitions'"><Blend :size="15" /> Transitions</button>
+      <button role="tab" :class="{ active: tab === 'filters' }" @click="tab = 'filters'"><Wand2 :size="15" /> Filters</button>
     </nav>
 
     <section v-if="tab === 'media'" class="content" :class="{ dragging }" @dragover="onDragOver" @dragleave="dragExited($event) && (dragging = false)" @drop.prevent="onDrop">
@@ -112,6 +124,7 @@ const errors = computed(() => {
             <component :is="kindIcon[a.kind]" v-else :size="22" class="muted" />
             <span v-if="a.durationMs && a.kind !== 'image'" class="dur">{{ formatDuration(a.durationMs) }}</span>
             <span v-if="usage[a.id]" class="used" :title="`Used ${usage[a.id]}× in timeline`">{{ usage[a.id] }}</span>
+            <span v-if="editor.previews.value[a.id]?.proxyProgress != null" class="optimizing" data-testid="proxy-status" title="Making a smaller copy for smooth previewing. Export uses the original.">Optimizing {{ Math.round(editor.previews.value[a.id]!.proxyProgress! * 100) }}%</span>
             <span v-if="errors.has(a.id)" class="bad" :title="errors.get(a.id)"><AlertTriangle :size="14" /></span>
             <div class="actions">
               <button class="icon-btn sm add" title="Add at playhead" data-testid="add-asset" @click.stop="editor.addAssetToTimeline(a.id)"><Plus :size="15" /></button>
@@ -145,8 +158,37 @@ const errors = computed(() => {
       </div>
     </section>
 
+    <section v-else-if="tab === 'transitions'" class="content">
+      <p class="hint muted">Click to add to the selected clip's cut, or the cut nearest the playhead</p>
+      <div class="effects">
+        <button v-for="t in TRANSITION_TYPES" :key="t.id" class="effect" :data-testid="`transition-${t.id}`" @click="editor.setTransition(t.id)">
+          <EffectThumb :transition="t.id" />
+          <span>{{ t.label }}</span>
+        </button>
+      </div>
+    </section>
+
+    <section v-else-if="tab === 'filters'" class="content">
+      <p class="hint muted">Click to apply to the selected clip</p>
+      <div class="effects">
+        <button v-for="f in FILTER_PRESETS" :key="f.id" class="effect" :class="{ on: editor.selectedClips.length === 1 && sameFilter(selectedFilter, f.filter) }" :data-testid="`filter-preset-${f.id}`" @click="editor.applyFilter(f.filter)">
+          <EffectThumb :filter="f.filter" />
+          <span>{{ f.label }}</span>
+        </button>
+      </div>
+    </section>
+
     <section v-else class="content">
-      <p class="hint muted">Color backgrounds — click to add at the playhead</p>
+      <p class="hint muted">Click to add at the playhead</p>
+      <h3 class="group">Shapes</h3>
+      <div class="elements">
+        <button v-for="s in SHAPE_PRESETS" :key="s.id" class="element" :title="s.label" :aria-label="s.label" :data-testid="`shape-${s.id}`" @click="editor.addShape(s)"><ShapeIcon :preset="s" /></button>
+      </div>
+      <h3 class="group">Stickers</h3>
+      <div class="elements">
+        <button v-for="e in STICKERS" :key="e" class="element sticker" :aria-label="`Sticker ${e}`" :data-testid="`sticker-${e}`" @click="editor.addSticker(e)">{{ e }}</button>
+      </div>
+      <h3 class="group">Color backgrounds</h3>
       <div class="colors">
         <button v-for="c in COLORS" :key="c" class="color" :style="{ background: c }" :title="c" @click="editor.addSolid(c)" />
       </div>
@@ -178,11 +220,15 @@ const errors = computed(() => {
 }
 .tabs button {
   flex: 1;
+  min-width: 0;
   display: inline-flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 5px;
-  height: 30px;
+  gap: 2px;
+  height: 42px;
+  padding: 0;
+  font-size: 10px;
   border: none;
   border-radius: 6px;
   background: transparent;
@@ -272,6 +318,66 @@ const errors = computed(() => {
   width: 100%;
   height: 100%;
   object-fit: cover;
+}
+.effects {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(100px, 1fr));
+  gap: 8px;
+}
+.effect {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg-0);
+  color: var(--text-1);
+  font-size: 11px;
+}
+.effect:hover {
+  border-color: var(--line-strong);
+}
+.effect.on {
+  border-color: var(--accent);
+  color: var(--text-0);
+}
+.group {
+  margin: 14px 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-1);
+}
+.elements {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(48px, 1fr));
+  gap: 6px;
+}
+.element {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg-0);
+}
+.element:hover {
+  border-color: var(--line-strong);
+}
+.sticker {
+  font-size: 24px;
+}
+.optimizing {
+  position: absolute;
+  left: 4px;
+  top: 4px;
+  padding: 0 4px;
+  border-radius: 3px;
+  font-size: 10px;
+  color: white;
+  background: rgba(0, 0, 0, 0.7);
 }
 .dur {
   position: absolute;

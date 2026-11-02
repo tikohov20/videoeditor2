@@ -106,7 +106,7 @@ registerShortcut({ id: 'end', keys: ['End'], description: 'Go to end', group: 'P
 
 registerShortcut({ id: 'undo', repeatable: true, keys: ['mod+z'], description: 'Undo', group: 'Editing', run: (ed) => ed.undo() });
 registerShortcut({ id: 'redo', repeatable: true, keys: ['mod+shift+z', 'mod+y'], description: 'Redo', group: 'Editing', run: (ed) => ed.redo() });
-registerShortcut({ id: 'delete', keys: ['Delete', 'Backspace'], description: 'Delete selection', group: 'Editing', run: (ed) => ed.deleteSelection() });
+registerShortcut({ id: 'delete', keys: ['Delete', 'Backspace'], description: 'Delete selection or gap', group: 'Editing', run: (ed) => ed.deleteSelection() });
 registerShortcut({ id: 'ripple-delete', keys: ['shift+Delete', 'shift+Backspace'], description: 'Ripple delete (close gap)', group: 'Editing', run: (ed) => ed.deleteSelection(true) });
 registerShortcut({ id: 'duplicate', keys: ['mod+d'], description: 'Duplicate', group: 'Editing', run: (ed) => ed.duplicateSelection() });
 registerShortcut({ id: 'copy', keys: ['mod+c'], description: 'Copy', group: 'Editing', run: (ed) => ed.copySelection() });
@@ -121,6 +121,7 @@ registerShortcut({ id: 'nudge-right', repeatable: true, keys: ['alt+ArrowRight',
 registerShortcut({ id: 'nudge-up', repeatable: true, keys: ['alt+ArrowUp', 'alt+shift+ArrowUp'], description: 'Nudge selection up (Shift = 10px)', group: 'Editing', run: (ed, e) => ed.nudgeSelection(0, e.shiftKey ? -10 : -1) });
 registerShortcut({ id: 'nudge-down', repeatable: true, keys: ['alt+ArrowDown', 'alt+shift+ArrowDown'], description: 'Nudge selection down (Shift = 10px)', group: 'Editing', run: (ed, e) => ed.nudgeSelection(0, e.shiftKey ? 10 : 1) });
 
+registerShortcut({ id: 'loop', keys: ['shift+l'], description: 'Toggle loop', group: 'Playback', run: (ed) => (ed.looping.value = !ed.looping.value) });
 registerShortcut({ id: 'split', keys: ['s', 'mod+b'], description: 'Split at playhead', group: 'Timeline', run: (ed) => ed.splitAtPlayhead() });
 registerShortcut({ id: 'zoom-in', repeatable: true, keys: ['=', '+', 'mod+='], description: 'Zoom in', group: 'Timeline', run: (ed) => ed.zoomBy(1.25) });
 registerShortcut({ id: 'zoom-out', repeatable: true, keys: ['-', 'mod+-'], description: 'Zoom out', group: 'Timeline', run: (ed) => ed.zoomBy(1 / 1.25) });

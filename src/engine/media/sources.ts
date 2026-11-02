@@ -19,6 +19,7 @@ export interface VisualSource {
   /** Sequential playback optimisation (video only). */
   startPlayback?(time: TimeMs): void;
   stopPlayback?(): void;
+  readonly isPlaying?: boolean;
   /** Called when a new frame was decoded (so the viewer can re-render). */
   onFrame: (() => void) | null;
   dispose(): void;
@@ -141,6 +142,11 @@ export class GifSource implements VisualSource {
 // ---------------------------------------------------------------------------
 
 const PLAYBACK_BUFFER = 4;
+/** Reused canvases: the buffer, the frame on screen and the one being decoded. Older ones are never read again. */
+const CANVAS_POOL = PLAYBACK_BUFFER + 2;
+/** Source seconds playback may fall behind before decoding jumps ahead instead of catching up. */
+const MAX_LAG_S = 1;
+const SKIP_COOLDOWN_MS = 1000;
 
 /**
  * Frame-accurate video frames.
@@ -163,6 +169,7 @@ export class VideoSource implements VisualSource {
   private pumpPromise: Promise<void> | null = null;
   private playGeneration = 0;
   private iteratorDone = false;
+  private lastSkip = 0;
 
   private constructor(
     private input: Input,
@@ -186,7 +193,7 @@ export class VideoSource implements VisualSource {
     const k = Math.min(1, maxSize / Math.max(w, h));
     const width = Math.max(2, Math.round(w * k));
     const height = Math.max(2, Math.round(h * k));
-    const sink = new CanvasSink(track, { width, height, fit: 'fill', poolSize: 0, alpha: await track.canBeTransparent().catch(() => false) });
+    const sink = new CanvasSink(track, { width, height, fit: 'fill', poolSize: CANVAS_POOL, alpha: await track.canBeTransparent().catch(() => false) });
     const firstTs = await track.getFirstTimestamp().catch(() => 0);
     return new VideoSource(input, sink, width, height, firstTs);
   }
@@ -205,8 +212,19 @@ export class VideoSource implements VisualSource {
         advanced = true;
       }
       if (advanced || this.buffer.length < PLAYBACK_BUFFER) void this.pump();
+      this.skipIfBehind(ts);
     }
     return this.current?.canvas ?? null;
+  }
+
+  /** High speeds or heavy footage can outrun the decoder: drop frames rather than drift further behind. */
+  private skipIfBehind(ts: number) {
+    const newest = this.buffer.at(-1) ?? this.current;
+    if (this.iteratorDone || !newest || ts - newest.timestamp < MAX_LAG_S) return;
+    const now = performance.now();
+    if (now - this.lastSkip < SKIP_COOLDOWN_MS) return;
+    this.lastSkip = now;
+    this.startPlaybackAt(ts);
   }
 
   seek(time: TimeMs): Promise<void> {
@@ -245,11 +263,19 @@ export class VideoSource implements VisualSource {
     }
   }
 
+  get isPlaying() {
+    return !!this.iterator;
+  }
+
   startPlayback(time: TimeMs) {
+    this.startPlaybackAt(this.toTs(time));
+  }
+
+  private startPlaybackAt(ts: number) {
     this.stopPlayback();
     this.playGeneration++;
     this.iteratorDone = false;
-    this.iterator = this.sink.canvases(this.toTs(time));
+    this.iterator = this.sink.canvases(ts);
     void this.pump();
   }
 

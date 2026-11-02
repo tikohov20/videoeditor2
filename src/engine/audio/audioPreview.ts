@@ -8,6 +8,7 @@
 import { ALL_FORMATS, AudioBufferSink, BlobSource, Input } from 'mediabunny';
 import type { Id, Project, TimeMs } from '../../core/types';
 import { buildAudioPlan, type AudioNode } from '../../core/scene';
+import { clipAudioChunks, scheduleVolume } from './clipAudio';
 
 const LOOKAHEAD_S = 1.5;
 
@@ -77,37 +78,33 @@ export class AudioPreview {
     const e = await this.entry(node.asset.id);
     if (!e?.sink || gen !== this.generation) return;
     const gain = ctx.createGain();
-    gain.gain.value = node.volume;
     gain.connect(this.master!);
 
     // Timeline position (s) where this clip's audible part starts, relative to `from`.
     const startDelay = (node.timelineStart - from) / 1000;
-    const srcStart = node.sourceOffset;
-    const srcEnd = srcStart + (node.timelineEnd - node.timelineStart) / 1000;
-    const it = e.sink.buffers(e.first + srcStart, e.first + srcEnd);
+    scheduleVolume(gain.gain, node.clip, node.volume, node.timelineStart - node.clip.start, ctxStart + startDelay);
+    const it = clipAudioChunks(e.sink, e.first, node);
     try {
-      for await (const { buffer, timestamp } of it) {
+      for await (const chunk of it) {
         if (gen !== this.generation) break;
-        const rel = timestamp - e.first - srcStart; // seconds relative to clip audible start
-        let when = ctxStart + startDelay + rel;
-        let offset = 0;
-        if (rel < 0) {
-          offset = -rel;
-          when = ctxStart + startDelay;
-        }
-        const maxDur = srcEnd - Math.max(srcStart, timestamp - e.first);
-        if (maxDur <= 0) break;
+        const { buffer, playbackRate } = chunk;
+        let when = ctxStart + startDelay + chunk.when;
+        let offset = chunk.offset;
+        let duration = chunk.duration;
         const now = ctx.currentTime;
-        if (when + buffer.duration - offset > now) {
+        if (when + duration / playbackRate > now) {
           if (when < now) {
-            offset += now - when;
+            const late = (now - when) * playbackRate;
+            offset += late;
+            duration -= late;
             when = now;
           }
-          if (offset < buffer.duration) {
+          if (duration > 0) {
             const src = ctx.createBufferSource();
             src.buffer = buffer;
+            src.playbackRate.value = playbackRate;
             src.connect(gain);
-            src.start(when, offset, Math.min(buffer.duration - offset, maxDur));
+            src.start(when, offset, duration);
             this.nodes.add(src);
             src.onended = () => this.nodes.delete(src);
           }

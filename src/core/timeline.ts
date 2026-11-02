@@ -139,6 +139,12 @@ export function freeGaps(clips: readonly Clip[], excludeIds: ReadonlySet<Id> = n
   return gaps;
 }
 
+/** The empty space at `time` between clips (or before the first one); null over a clip or past the last one. */
+export function gapAt(project: Project, trackId: Id, time: TimeMs): { start: TimeMs; end: TimeMs } | null {
+  const gaps = freeGaps(clipsOnTrack(project, trackId));
+  return gaps.find((g) => g.end !== Infinity && g.end - g.start > 0.5 && time >= g.start && time < g.end) ?? null;
+}
+
 /**
  * Closest start >= 0 where a clip of `duration` fits on `trackId` without overlapping,
  * or null if it only fits by moving more than `maxShift` ms away from `desired`.

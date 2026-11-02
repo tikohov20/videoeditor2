@@ -27,3 +27,6 @@ dist-ssr
 test-results
 playwright-report
 coverage
+
+# large local-only test fixture
+e2e/fixtures/large_mp4.mp4

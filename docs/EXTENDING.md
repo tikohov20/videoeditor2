@@ -29,6 +29,8 @@ Ground rules:
 
 Goal: rectangles and ellipses with a fill color and corner radius.
 
+The built-in `shape` clip was added this way, so it is a real example to follow. The snippets below are simplified; the full versions are in `core/project.ts`, `engine/render/shapes.ts` and `ui/editor/inspector/ShapeSection.vue`.
+
 **1. Document type** (`src/core/types.ts`)
 
 ```ts
@@ -175,8 +177,8 @@ text field unless `allowInInputs: true`.
 - Range: pass `from` / `to` (ms). The function already supports it; only the dialog needs inputs.
 - Another container/codec: mediabunny supports MP4, MOV, WebM, MKV, MP3, WAV, Ogg… Add an option
   that selects `new MovOutputFormat()` etc. where `output` is created.
-- Heavy work could move to a Worker: everything in `core/` and the renderer works with
-  `OffscreenCanvas`, so the export loop can run off the main thread.
+- Heavy self-contained work belongs in a worker: add a task to `engine/media/mediaTasks.ts`. Workers
+  have `OffscreenCanvas` and WebCodecs, but not `AudioBuffer` or `OfflineAudioContext`.
 
 ---
 

@@ -1,14 +1,15 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import {
-  AudioLines, Eye, EyeOff, Lock, Magnet, Maximize2, Plus, Scissors, Trash2, Unlock, Volume2, VolumeX, ZoomIn, ZoomOut, Film,
+  AudioLines, Blend, Eye, EyeOff, Lock, Magnet, Maximize2, Plus, Scissors, Trash2, Unlock, Volume2, VolumeX, ZoomIn, ZoomOut, Film,
 } from '@lucide/vue';
 import { ASSET_DRAG_TYPE, useEditor } from '../context';
 import { dragExited, pointerDrag } from '../pointerDrag';
 import ClipView from './ClipView.vue';
 import TimeRuler from './TimeRuler.vue';
+import TimelineMenu from './TimelineMenu.vue';
 import * as cmd from '../../../core/commands';
-import { clipsOnTrack, createMediaClip, projectDuration } from '../../../core/project';
+import { clipAfter, clipEnd, clipsOnTrack, createMediaClip, projectDuration, transitionSpan } from '../../../core/project';
 import {
   collectSnapTargets, pxToTime, snapRange, snapTime, snapToFrame, timeToPx, zoomToFit, MAX_ZOOM, MIN_ZOOM,
 } from '../../../core/timeline';
@@ -253,7 +254,8 @@ function onClipDown(e: PointerEvent, clip: Clip) {
     // A lane that can't take the clip must not stop the horizontal move.
     const fits = !!target && next.tracks.some((t) => t.id === target && t.kind === kind && !t.locked);
     let moved = fits ? cmd.moveClip(next, startClip.id, start, target) : next;
-    if (!fits || moved.clips[startClip.id].trackId !== target) moved = cmd.moveClip(moved, startClip.id, start);
+    // Staying on its own track, the clip hops over neighbours instead of freezing against them.
+    if (moved === next) moved = cmd.moveClip(next, startClip.id, start, undefined, Infinity);
     const finalTrack = moved.clips[startClip.id].trackId;
     blockedTrack.value = target && finalTrack !== target ? target : null;
     if (createdTrack && finalTrack !== createdTrack) {
@@ -274,7 +276,7 @@ function onClipDown(e: PointerEvent, clip: Clip) {
       start = snapToFrame(start, project.value.settings.fps);
       if (group.length > 1) {
         // `start` is where the grabbed clip should be; move the group by the remaining delta.
-        editor.apply('Move clips', (p) => cmd.moveClipsBy(p, group, start - (p.clips[startClip.id]?.start ?? startClip.start)));
+        editor.apply('Move clips', (p) => cmd.moveClipsNearest(p, group, start - (p.clips[startClip.id]?.start ?? startClip.start)));
       } else {
         editor.apply('Move clip', (p) => moveSingle(p, start, ev));
       }
@@ -306,9 +308,44 @@ function onTrim(e: PointerEvent, clip: Clip, edge: 'start' | 'end') {
 
 function onLaneDown(e: PointerEvent) {
   if (e.button !== 0) return;
-  if (!(e.shiftKey || e.metaKey || e.ctrlKey)) editor.select([]);
+  if (!(e.shiftKey || e.metaKey || e.ctrlKey)) {
+    editor.select([]);
+    const t = trackAtY(e.clientY);
+    if (t) editor.selectGap(t.id, xToTime(e.clientX));
+  }
   // Clicking empty space also moves the playhead (like most editors).
   editor.seek(snapToFrame(xToTime(e.clientX), project.value.settings.fps), true);
+}
+
+// ---------------------------------------------------------------------------
+// Transitions: a marker on every cut between two touching clips
+// ---------------------------------------------------------------------------
+const cuts = computed(() => {
+  const out = new Map<Id, { clip: Clip; at: number; band: { start: number; end: number } | null }[]>();
+  for (const t of tracks.value) {
+    if (t.kind !== 'visual' || t.locked) continue;
+    const list = (clipsByTrack.value.get(t.id) ?? []).filter((c) => clipAfter(project.value, c));
+    out.set(t.id, list.map((clip) => ({ clip, at: clipEnd(clip), band: transitionSpan(project.value, clip) })));
+  }
+  return out;
+});
+/** A first click adds a dissolve; on an existing transition it selects the clip so the inspector can edit it. */
+function onCutClick(clip: Clip) {
+  if ('transition' in clip && clip.transition) editor.select([clip.id]);
+  else editor.setTransition('dissolve', clip.id);
+}
+
+// A right-click selects what it lands on, so the menu's actions apply to it.
+const menu = ref<{ x: number; y: number; clip?: Clip } | null>(null);
+function onClipMenu(e: MouseEvent, clip: Clip) {
+  if (!selection.value.has(clip.id)) editor.select([clip.id]);
+  menu.value = { x: e.clientX, y: e.clientY, clip };
+}
+function onLaneMenu(e: MouseEvent) {
+  editor.select([]);
+  const t = trackAtY(e.clientY);
+  if (t) editor.selectGap(t.id, xToTime(e.clientX));
+  menu.value = { x: e.clientX, y: e.clientY };
 }
 
 // ---------------------------------------------------------------------------
@@ -390,7 +427,7 @@ const totalLaneHeight = computed(() => tracks.value.reduce((s, t) => s + laneHei
   <section class="timeline">
     <div class="toolbar">
       <button class="icon-btn" :title="`Split at playhead (${formatKey('s')})`" data-testid="split" @click="editor.splitAtPlayhead()"><Scissors :size="16" /></button>
-      <button class="icon-btn" :disabled="!editor.selection.value.length" :title="`Delete (${formatKey('Delete')})`" @click="editor.deleteSelection()"><Trash2 :size="16" /></button>
+      <button class="icon-btn" :disabled="!editor.selection.value.length && !editor.selectedGap.value" :title="`Delete (${formatKey('Delete')})`" @click="editor.deleteSelection()"><Trash2 :size="16" /></button>
       <div class="sep" />
       <button class="icon-btn" :class="{ active: editor.snapping.value }" :title="`Snapping ${editor.snapping.value ? 'on' : 'off'} (N, hold Alt to invert)`" @click="editor.snapping.value = !editor.snapping.value">
         <Magnet :size="16" />
@@ -442,7 +479,7 @@ const totalLaneHeight = computed(() => tracks.value.reduce((s, t) => s + laneHei
         </div>
 
         <!-- lanes -->
-        <div class="lanes" @pointerdown="onLaneDown">
+        <div class="lanes" @pointerdown="onLaneDown" @contextmenu.prevent="onLaneMenu">
           <div
             v-for="t in tracks"
             :key="t.id"
@@ -451,6 +488,31 @@ const totalLaneHeight = computed(() => tracks.value.reduce((s, t) => s + laneHei
             :style="{ height: laneHeight(t) + 'px' }"
             :data-track-id="t.id"
           >
+            <template v-for="cut in cuts.get(t.id)" :key="cut.clip.id">
+              <div
+                v-if="cut.band"
+                class="transition-band"
+                data-testid="transition-band"
+                :style="{ transform: `translateX(${timeToPx(cut.band.start, zoom)}px)`, width: timeToPx(cut.band.end - cut.band.start, zoom) + 'px' }"
+              />
+              <button
+                class="cut"
+                :class="{ on: cut.band }"
+                :style="{ transform: `translate(${timeToPx(cut.at, zoom) - 8}px, -50%)` }"
+                :title="cut.band ? 'Edit transition' : 'Add transition'"
+                data-testid="cut"
+                @pointerdown.stop
+                @click="onCutClick(cut.clip)"
+              ><Blend :size="10" /></button>
+            </template>
+            <div
+              v-if="editor.selectedGap.value?.trackId === t.id"
+              class="gap"
+              data-testid="gap"
+              :style="{ transform: `translateX(${timeToPx(editor.selectedGap.value.start, zoom)}px)`, width: timeToPx(editor.selectedGap.value.end - editor.selectedGap.value.start, zoom) + 'px' }"
+            >
+              <button class="icon-btn sm" :title="`Delete gap (${formatKey('Delete')})`" data-testid="delete-gap" @pointerdown.stop @click="editor.deleteSelection()"><Trash2 :size="13" /></button>
+            </div>
             <ClipView
               v-for="c in clipsByTrack.get(t.id)"
               :key="c.id"
@@ -464,6 +526,7 @@ const totalLaneHeight = computed(() => tracks.value.reduce((s, t) => s + laneHei
               :view-right="viewRange.right"
               @body="onClipDown($event, c)"
               @trim="(ev, edge) => onTrim(ev, c, edge)"
+              @menu="onClipMenu($event, c)"
             />
           </div>
           <div v-if="!Object.keys(project.clips).length" class="lane-empty">Drag media here</div>
@@ -475,6 +538,7 @@ const totalLaneHeight = computed(() => tracks.value.reduce((s, t) => s + laneHei
         <div class="playhead" :style="{ transform: `translateX(${HEADER_W + playheadX}px)` }" data-testid="playhead" />
       </div>
     </div>
+    <TimelineMenu v-if="menu" :x="menu.x" :y="menu.y" :clip="menu.clip && project.clips[menu.clip.id]" :gap="!!editor.selectedGap.value" @close="menu = null" />
   </section>
 </template>
 
@@ -484,6 +548,13 @@ const totalLaneHeight = computed(() => tracks.value.reduce((s, t) => s + laneHei
   flex-direction: column;
   background: var(--bg-1);
   min-height: 0;
+  /* Dragging clips must not select their labels. */
+  user-select: none;
+  -webkit-user-select: none;
+}
+.tname-input {
+  user-select: text;
+  -webkit-user-select: text;
 }
 .toolbar {
   display: flex;
@@ -616,6 +687,58 @@ const totalLaneHeight = computed(() => tracks.value.reduce((s, t) => s + laneHei
 }
 .lane.blocked {
   background: rgba(240, 82, 82, 0.12);
+}
+.transition-band {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  left: 0;
+  z-index: 3;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.7);
+  background: repeating-linear-gradient(135deg, rgba(255, 255, 255, 0.28), rgba(255, 255, 255, 0.28) 4px, rgba(255, 255, 255, 0.1) 4px, rgba(255, 255, 255, 0.1) 8px);
+  pointer-events: none;
+}
+.cut {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  z-index: 4;
+  display: none;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 50%;
+  background: var(--bg-1);
+  color: var(--text-1);
+}
+.lane:hover .cut,
+.cut.on {
+  display: grid;
+}
+.cut:hover {
+  background: var(--accent);
+  color: white;
+}
+.cut.on {
+  color: var(--accent);
+}
+.cut.on:hover {
+  color: white;
+}
+.gap {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  left: 0;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: 6px;
+  border: 1px solid var(--accent);
+  background: var(--accent-soft);
 }
 .drop-ghost {
   position: absolute;

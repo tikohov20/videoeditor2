@@ -38,6 +38,7 @@ export const derivedKeys = {
   assetThumb: (assetId: Id) => `asset-thumb:${assetId}`,
   filmstrip: (assetId: Id) => `filmstrip:${assetId}`,
   peaks: (assetId: Id) => `peaks:${assetId}`,
+  proxy: (assetId: Id) => `proxy:${assetId}`,
 };
 
 export function summarize(p: Project): ProjectSummary {
@@ -174,7 +175,7 @@ export class ProjectRepository {
     const db = await this.db();
     const tx = db.transaction(['media', 'derived'], 'readwrite');
     tx.objectStore('media').delete(assetId);
-    for (const k of [derivedKeys.assetThumb(assetId), derivedKeys.filmstrip(assetId), derivedKeys.peaks(assetId)]) {
+    for (const k of [derivedKeys.assetThumb(assetId), derivedKeys.filmstrip(assetId), derivedKeys.peaks(assetId), derivedKeys.proxy(assetId)]) {
       tx.objectStore('derived').delete(k);
     }
     await txDone(tx);

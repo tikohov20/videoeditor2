@@ -120,6 +120,116 @@ test.describe('timeline drags', () => {
   });
 });
 
+test.describe('dragging past other clips', () => {
+  async function threeClips(page: Page) {
+    for (let i = 0; i < 3; i++) {
+      await addAsset(page, 'image.jpg');
+      await page.keyboard.press('Escape');
+      await page.keyboard.press('End');
+    }
+    await expect(clips(page)).toHaveCount(3);
+  }
+
+  test('a clip never freezes against its neighbours', async ({ page }) => {
+    await threeClips(page);
+    const first = clips(page).first();
+    const id = await first.getAttribute('data-clip-id');
+    const clip = page.locator(`[data-clip-id="${id}"]`);
+    const b = (await clip.boundingBox())!;
+    await page.mouse.move(b.x + 20, b.y + 20);
+    await page.mouse.down();
+    await page.mouse.move(b.x + 20 + b.width * 1.6, b.y + 20, { steps: 10 });
+    await expect.poll(async () => (await clip.boundingBox())!.x).toBeGreaterThan(b.x + b.width * 2);
+    await page.mouse.up();
+  });
+
+  test('a group hops over a clip that is in the way', async ({ page }) => {
+    await threeClips(page);
+    const [a, , c] = await clips(page).evaluateAll((els) => els.map((el) => el.getAttribute('data-clip-id')!));
+    const clip = page.locator(`[data-clip-id="${c}"]`);
+    await page.locator(`[data-clip-id="${a}"]`).click();
+    await clip.click({ modifiers: ['Shift'] });
+    const b = (await clip.boundingBox())!;
+    await page.mouse.move(b.x + 20, b.y + 20);
+    await page.mouse.down();
+    await page.mouse.move(b.x + 20 + b.width * 1.25, b.y + 20, { steps: 8 });
+    await page.mouse.up();
+    expect((await clip.boundingBox())!.x).toBeGreaterThan(b.x + b.width * 1.5);
+  });
+});
+
+test.describe('gaps', () => {
+  test('clicking empty space between clips and pressing Delete closes the gap, in one undo step', async ({ page }) => {
+    await addAsset(page, 'image.jpg');
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('End');
+    await addAsset(page, 'image.jpg');
+    const second = clips(page).nth(1);
+    const b = (await second.boundingBox())!;
+    await page.mouse.move(b.x + 20, b.y + 20);
+    await page.mouse.down();
+    await page.mouse.move(b.x + 120, b.y + 20, { steps: 5 });
+    await page.mouse.up();
+    const moved = (await second.boundingBox())!;
+
+    await page.mouse.click(moved.x - 50, moved.y + 20);
+    await expect(page.getByTestId('gap')).toBeVisible();
+    await page.keyboard.press('Delete');
+    await expect(clips(page)).toHaveCount(2);
+    await expect(page.getByTestId('gap')).toHaveCount(0);
+    expect(Math.abs((await second.boundingBox())!.x - b.x)).toBeLessThan(2);
+
+    await page.keyboard.press('ControlOrMeta+z');
+    expect(Math.abs((await second.boundingBox())!.x - moved.x)).toBeLessThan(2);
+  });
+
+  test('the gap button deletes it; Escape and clips clear the gap; past the last clip is no gap', async ({ page }) => {
+    await addAsset(page, 'image.jpg');
+    const first = clips(page).first();
+    const b = (await first.boundingBox())!;
+    await page.mouse.click(b.x + b.width + 60, b.y + 20);
+    await expect(page.getByTestId('gap')).toHaveCount(0);
+
+    await page.mouse.move(b.x + 20, b.y + 20);
+    await page.mouse.down();
+    await page.mouse.move(b.x + 120, b.y + 20, { steps: 5 });
+    await page.mouse.up();
+    await page.mouse.click(b.x + 30, b.y + 20);
+    await expect(page.getByTestId('gap')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('gap')).toHaveCount(0);
+
+    await page.mouse.click(b.x + 30, b.y + 20);
+    await page.getByTestId('delete-gap').click();
+    expect(Math.abs((await first.boundingBox())!.x - b.x)).toBeLessThan(2);
+  });
+});
+
+test.describe('transport', () => {
+  test('skip buttons go to the selected clip edges, or the project edges without a selection', async ({ page }) => {
+    await addAsset(page, 'image.jpg');
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('End');
+    await addAsset(page, 'image.jpg');
+    await page.keyboard.press('Escape');
+    const timecode = async () => (await page.getByTestId('timecode').locator('.now').innerText());
+    await page.getByTestId('go-end').click();
+    const projectEnd = await timecode();
+
+    await clips(page).first().click();
+    await page.getByTestId('go-end').click();
+    const clipEnd = await timecode();
+    expect(clipEnd).not.toBe(projectEnd);
+    expect(clipEnd).not.toBe('00:00:00');
+
+    await clips(page).nth(1).click();
+    await page.getByTestId('go-start').click();
+    expect(await timecode()).toBe(clipEnd);
+    await page.getByTestId('go-end').click();
+    expect(await timecode()).toBe(projectEnd);
+  });
+});
+
 test.describe('playhead', () => {
   test('stays visible when moved by keyboard', async ({ page }) => {
     await addAsset(page, 'image.jpg');
@@ -246,6 +356,36 @@ test.describe('viewer', () => {
     await page.keyboard.press('Escape');
     await expect(input).toHaveCount(0);
     await expect(clips(page).filter({ hasText: 'Your text' })).toBeVisible();
+  });
+
+  test('double-click on a selected clip selects the one below, then wraps', async ({ page }) => {
+    await addAsset(page, 'image.jpg');
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Track', exact: true }).click();
+    await page.keyboard.press('t');
+    await page.getByTestId('text-input').blur();
+    const name = page.getByTestId('text-input');
+    await expect(name).toBeVisible();
+    const c = (await page.getByTestId('viewer-canvas').boundingBox())!;
+    const dbl = () => page.mouse.dblclick(c.x + c.width / 2, c.y + c.height / 2);
+
+    await dbl();
+    await expect(name).toHaveCount(0);
+    await expect(page.getByTestId('inline-text')).toHaveCount(0);
+    await dbl();
+    await expect(name).toBeVisible();
+    await expect(page.getByTestId('inline-text')).toHaveCount(0);
+  });
+
+  test('double-click on an unselected text clip still edits it', async ({ page }) => {
+    await addAsset(page, 'image.jpg');
+    await page.getByRole('button', { name: 'Track', exact: true }).click();
+    await page.keyboard.press('t');
+    await page.getByTestId('text-input').blur();
+    await page.keyboard.press('Escape');
+    const c = (await page.getByTestId('viewer-canvas').boundingBox())!;
+    await page.mouse.dblclick(c.x + c.width / 2, c.y + c.height / 2);
+    await expect(page.getByTestId('inline-text')).toBeFocused();
   });
 
   test('preview zoom out reveals more around the frame', async ({ page }) => {

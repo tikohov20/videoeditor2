@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { AudioLines, Film, Image as ImageIcon, Lock, Square, Trash2, Type } from '@lucide/vue';
+import { AudioLines, Film, Image as ImageIcon, Lock, Shapes, Square, Trash2, Type } from '@lucide/vue';
 import NumberField from '../../components/NumberField.vue';
 import { useEditor } from '../context';
 import { sectionsFor } from './registry';
@@ -25,6 +25,7 @@ const kindIcon = computed(() => {
   if (!c) return Square;
   if (c.type === 'text') return Type;
   if (c.type === 'solid') return Square;
+  if (c.type === 'shape') return Shapes;
   const k = project.value.assets[c.assetId]?.kind;
   return k === 'audio' ? AudioLines : k === 'video' ? Film : ImageIcon;
 });

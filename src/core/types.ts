@@ -106,11 +106,53 @@ export interface ClipBase {
   /** Position on the timeline. */
   start: TimeMs;
   duration: TimeMs;
+  /** Length of the fade from/to transparent and silent. Absent = no fade. */
+  fadeIn?: TimeMs;
+  fadeOut?: TimeMs;
 }
 
 export interface VisualClipBase extends ClipBase {
   transform: Transform;
   keyframes: KeyframeMap;
+  flipX?: boolean;
+  flipY?: boolean;
+  filter?: ClipFilter;
+  /** Blend into the clip that starts where this one ends. Inactive while no clip does. */
+  transition?: ClipTransition;
+}
+
+/** Colour and blur adjustments. Absent values are neutral. */
+export interface ClipFilter {
+  /** -1..1 */
+  brightness?: number;
+  /** -1..1 */
+  contrast?: number;
+  /** -1 (grey)..1 */
+  saturation?: number;
+  /** Degrees, -180..180 */
+  hue?: number;
+  /** -1 (cool)..1 (warm) */
+  temperature?: number;
+  /** -1 (green)..1 (magenta) */
+  tint?: number;
+  /** 0..1 */
+  sepia?: number;
+  /** 0..1 */
+  vignette?: number;
+  /** 0..1 */
+  sharpen?: number;
+  /** Project pixels. */
+  blur?: number;
+}
+
+export type TransitionType =
+  | 'dissolve' | 'dipBlack' | 'dipWhite' | 'wipeLeft' | 'wipeRight' | 'wipeUp' | 'wipeDown'
+  | 'slideLeft' | 'slideRight' | 'slideUp' | 'slideDown' | 'zoom' | 'iris' | 'blur' | 'spin' | 'glitch';
+
+export interface ClipTransition {
+  type: TransitionType;
+  /** Centered on the cut. Shortened in use if either clip is shorter. */
+  duration: TimeMs;
 }
 
 /** A clip that plays an imported asset (image, gif, video or audio). */
@@ -121,6 +163,12 @@ export interface MediaClip extends VisualClipBase {
   sourceStart: TimeMs;
   /** 0..2, linear gain. */
   volume: number;
+  /** Source seconds played per timeline second. Absent = 1. */
+  speed?: number;
+  /** Keep the original pitch when `speed` is not 1. Absent = true. */
+  keepPitch?: boolean;
+  /** Plays only the sound of a video asset (see `separateAudio`). Lives on an audio track. */
+  audioOnly?: boolean;
 }
 
 export interface TextStyle {
@@ -135,6 +183,10 @@ export interface TextStyle {
   strokeWidth: number;
   /** Empty string = no background box. */
   background: string;
+  /** Absent or empty = no shadow. */
+  shadowColor?: string;
+  /** Project pixels. */
+  shadowBlur?: number;
 }
 
 export interface TextClip extends VisualClipBase {
@@ -148,5 +200,21 @@ export interface SolidClip extends VisualClipBase {
   color: string;
 }
 
-export type Clip = MediaClip | TextClip | SolidClip;
+export type ShapeKind =
+  | 'rectangle' | 'rounded' | 'circle' | 'triangle' | 'diamond' | 'pentagon' | 'hexagon' | 'star'
+  | 'heart' | 'cross' | 'chevron' | 'arrow' | 'doubleArrow' | 'bubble';
+
+export interface ShapeClip extends VisualClipBase {
+  type: 'shape';
+  shape: ShapeKind;
+  /** Empty string = no fill. */
+  fill: string;
+  stroke: string;
+  /** Project pixels at scale 1. 0 = no outline. */
+  strokeWidth: number;
+  /** Project pixels at scale 1 (`rounded` only). */
+  cornerRadius?: number;
+}
+
+export type Clip = MediaClip | TextClip | SolidClip | ShapeClip;
 export type ClipType = Clip['type'];

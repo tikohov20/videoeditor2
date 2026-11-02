@@ -4,7 +4,7 @@
  *
  * To support a new file type: add a detector to `detectKind` and a branch to `probeFile`.
  */
-import { ALL_FORMATS, AudioBufferSink, BlobSource, CanvasSink, Input } from 'mediabunny';
+import { ALL_FORMATS, AudioSampleSink, BlobSource, CanvasSink, Input } from 'mediabunny';
 import type { Asset, AssetKind } from '../../core/types';
 import { createId } from '../../core/project';
 import { readGifInfo } from './sources';
@@ -168,18 +168,21 @@ export async function generatePeaks(blob: Blob): Promise<Float32Array | null> {
     const duration = await input.computeDuration();
     const first = await track.getFirstTimestamp();
     const peaks = new Float32Array(Math.ceil(duration * PEAKS_PER_SECOND) + 1);
-    const sink = new AudioBufferSink(track);
-    for await (const { buffer, timestamp } of sink.buffers()) {
-      const perBucket = buffer.sampleRate / PEAKS_PER_SECOND;
-      const startBucket = (timestamp - first) * PEAKS_PER_SECOND;
-      for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
-        const data = buffer.getChannelData(ch);
+    // Raw samples rather than AudioBuffers, which do not exist inside a worker.
+    const sink = new AudioSampleSink(track);
+    for await (const sample of sink.samples()) {
+      const perBucket = sample.sampleRate / PEAKS_PER_SECOND;
+      const startBucket = (sample.timestamp - first) * PEAKS_PER_SECOND;
+      const data = new Float32Array(sample.numberOfFrames);
+      for (let ch = 0; ch < sample.numberOfChannels; ch++) {
+        sample.copyTo(data, { planeIndex: ch, format: 'f32-planar' });
         for (let i = 0; i < data.length; i += 4) {
           const b = Math.floor(startBucket + i / perBucket);
           const v = Math.abs(data[i]);
           if (b >= 0 && b < peaks.length && v > peaks[b]) peaks[b] = v;
         }
       }
+      sample.close();
     }
     return peaks;
   } finally {

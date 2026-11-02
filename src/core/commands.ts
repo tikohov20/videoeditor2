@@ -13,6 +13,7 @@ import type {
   Clip,
   Easing,
   Id,
+  MediaClip,
   Project,
   ProjectSettings,
   TimeMs,
@@ -22,9 +23,12 @@ import type {
   VisualClipBase,
 } from './types';
 import {
+  MAX_SPEED,
   MIN_CLIP_DURATION,
+  MIN_SPEED,
   assetFitsTrack,
   clipEnd,
+  clipSpeed,
   clipsOnTrack,
   createId,
   createTrack,
@@ -39,7 +43,7 @@ import {
   upsertKeyframe,
   evaluateKeyframes,
 } from './keyframes';
-import { findFreeSlot, overlaps } from './timeline';
+import { findFreeSlot, gapAt, overlaps } from './timeline';
 
 const round = (t: number) => Math.round(t * 1000) / 1000;
 
@@ -145,7 +149,7 @@ export function removeEmptyTracks(project: Project): Project {
 // ---------------------------------------------------------------------------
 
 export function trackKindForClip(project: Project, clip: Clip): TrackKind {
-  if (clip.type === 'media' && project.assets[clip.assetId]?.kind === 'audio') return 'audio';
+  if (clip.type === 'media' && (clip.audioOnly || project.assets[clip.assetId]?.kind === 'audio')) return 'audio';
   return 'visual';
 }
 
@@ -153,6 +157,7 @@ function clipFitsTrack(project: Project, clip: Clip, track: Track | undefined): 
   if (!track) return false;
   if (clip.type === 'media') {
     const asset = project.assets[clip.assetId];
+    if (clip.audioOnly) return !!asset && track.kind === 'audio';
     return asset ? assetFitsTrack(asset, track.kind) : false;
   }
   return track.kind === 'visual';
@@ -195,16 +200,17 @@ export function insertClip(project: Project, clip: Clip, opts: { trackId?: Id; s
 
 /**
  * Move one clip to `start` on `trackId` (defaults to its own track). If the spot is taken,
- * the clip snaps to the nearest free slot within half its duration; otherwise the move is rejected.
+ * the clip snaps to the nearest free slot within `maxShift` (default half its duration);
+ * otherwise the move is rejected.
  */
-export function moveClip(project: Project, clipId: Id, start: TimeMs, trackId?: Id): Project {
+export function moveClip(project: Project, clipId: Id, start: TimeMs, trackId?: Id, maxShift?: TimeMs): Project {
   const clip = project.clips[clipId];
   if (!clip || isClipLocked(project, clip)) return project;
   const tId = trackId ?? clip.trackId;
   const track = project.tracks.find((t) => t.id === tId);
   if (!clipFitsTrack(project, clip, track) || track!.locked) return project;
   const desired = Math.max(0, round(start));
-  const slot = findFreeSlot(project, tId, desired, clip.duration, new Set([clipId]), clip.duration / 2);
+  const slot = findFreeSlot(project, tId, desired, clip.duration, new Set([clipId]), maxShift ?? clip.duration / 2);
   if (slot == null) return project;
   if (slot === clip.start && tId === clip.trackId) return project;
   return replaceClip(project, { ...clip, start: round(slot), trackId: tId });
@@ -227,6 +233,36 @@ export function moveClipsBy(project: Project, ids: readonly Id[], delta: TimeMs)
   const next = { ...project.clips };
   for (const c of clips) next[c.id] = { ...c, start: round(c.start + d) };
   return setClips(project, next);
+}
+
+/** Like `moveClipsBy`, but when the spot is taken the clips go to the closest delta that fits. */
+export function moveClipsNearest(project: Project, ids: readonly Id[], delta: TimeMs): Project {
+  const clips = ids.map((id) => project.clips[id]).filter((c) => c && !isClipLocked(project, c));
+  if (!clips.length) return project;
+  const exclude = new Set(clips.map((c) => c.id));
+  const minDelta = -Math.min(...clips.map((c) => c.start));
+  const desired = Math.max(delta, minDelta);
+  const candidates = [desired, 0];
+  for (const c of clips) {
+    for (const o of clipsOnTrack(project, c.trackId)) {
+      if (!exclude.has(o.id)) candidates.push(o.start - clipEnd(c), clipEnd(o) - c.start);
+    }
+  }
+  const fits = (d: TimeMs) => d >= minDelta && clips.every((c) => !overlaps(project, c.trackId, c.start + d, c.duration, exclude));
+  const best = candidates.filter(fits).sort((a, b) => Math.abs(a - desired) - Math.abs(b - desired))[0] ?? 0;
+  return moveClipsBy(project, ids, best);
+}
+
+/** Remove the empty space at `time` on a track: later clips on that track slide left to close it. */
+export function closeGap(project: Project, trackId: Id, time: TimeMs): Project {
+  const track = project.tracks.find((t) => t.id === trackId);
+  const gap = gapAt(project, trackId, time);
+  if (!track || track.locked || !gap) return project;
+  const clips = { ...project.clips };
+  for (const c of clipsOnTrack(project, trackId)) {
+    if (c.start >= gap.end - 0.001) clips[c.id] = { ...c, start: round(c.start - (gap.end - gap.start)) };
+  }
+  return setClips(project, clips);
 }
 
 // ---------------------------------------------------------------------------
@@ -254,7 +290,7 @@ export function trimStart(project: Project, clipId: Id, newStart: TimeMs): Proje
   if (clip.type === 'media') {
     const asset = project.assets[clip.assetId];
     // Video/audio cannot be extended before the beginning of the source.
-    if (asset && (asset.kind === 'video' || asset.kind === 'audio')) min = Math.max(min, clip.start - clip.sourceStart);
+    if (asset && (asset.kind === 'video' || asset.kind === 'audio')) min = Math.max(min, clip.start - clip.sourceStart / clipSpeed(clip));
   }
   const s = round(Math.min(Math.max(newStart, min, 0), end - MIN_CLIP_DURATION));
   if (s === clip.start) return project;
@@ -265,7 +301,7 @@ export function trimStart(project: Project, clipId: Id, newStart: TimeMs): Proje
     duration: round(end - s),
     keyframes: shiftKeyframes(clip.keyframes, -delta),
   } as Clip;
-  if (next.type === 'media') next.sourceStart = round(Math.max(0, (clip as typeof next).sourceStart + delta));
+  if (next.type === 'media') next.sourceStart = round(Math.max(0, (clip as typeof next).sourceStart + delta * clipSpeed(clip)));
   return replaceClip(project, next);
 }
 
@@ -288,9 +324,11 @@ export function splitClip(project: Project, clipId: Id, time: TimeMs): { project
   const local = round(time - clip.start);
   if (local < MIN_CLIP_DURATION || clip.duration - local < MIN_CLIP_DURATION) return { project, newId: null };
   const [kl, kr] = splitKeyframes(clip.keyframes, local);
-  const left = { ...clip, duration: local, keyframes: kl } as Clip;
-  const right = { ...clip, id: createId('c_'), start: round(clip.start + local), duration: round(clip.duration - local), keyframes: kr } as Clip;
-  if (right.type === 'media' && clip.type === 'media') right.sourceStart = round(clip.sourceStart + local);
+  // A fade belongs to the outer edge of the clip, so the cut itself stays hard.
+  // Likewise a transition stays at the far end, on the right part.
+  const left = { ...clip, duration: local, keyframes: kl, fadeOut: undefined, transition: undefined } as Clip;
+  const right = { ...clip, id: createId('c_'), start: round(clip.start + local), duration: round(clip.duration - local), keyframes: kr, fadeIn: undefined } as Clip;
+  if (right.type === 'media' && clip.type === 'media') right.sourceStart = round(clip.sourceStart + local * clipSpeed(clip));
   const clips = { ...project.clips, [left.id]: left, [right.id]: right };
   return { project: setClips(project, clips), newId: right.id };
 }
@@ -334,6 +372,58 @@ export function rippleDelete(project: Project, ids: readonly Id[]): Project {
     }
   }
   return next;
+}
+
+function shiftClipsFrom(project: Project, trackId: Id, from: TimeMs, by: TimeMs): Project {
+  const clips = { ...project.clips };
+  for (const c of clipsOnTrack(project, trackId)) if (c.start >= from - 0.001) clips[c.id] = { ...c, start: round(c.start + by) };
+  return setClips(project, clips);
+}
+
+/**
+ * Change how fast a media clip plays. The same stretch of source is kept, so the clip gets shorter or
+ * longer; keyframes stretch with it, and when it grows, later clips on the track move out of the way.
+ */
+export function setClipSpeed(project: Project, clipId: Id, speed: number): Project {
+  const clip = project.clips[clipId];
+  if (clip?.type !== 'media' || isClipLocked(project, clip) || !Number.isFinite(speed)) return project;
+  const next = Math.min(MAX_SPEED, Math.max(MIN_SPEED, speed));
+  const prev = clipSpeed(clip);
+  if (next === prev) return project;
+  const k = prev / next;
+  const duration = round(Math.max(MIN_CLIP_DURATION, clip.duration * k));
+  const keyframes = { ...clip.keyframes };
+  for (const p of Object.keys(keyframes) as AnimatableProp[]) keyframes[p] = keyframes[p]!.map((f) => ({ ...f, time: round(f.time * k) }));
+  const later = clipsOnTrack(project, clip.trackId).find((c) => c.start >= clipEnd(clip) - 0.001);
+  const overflow = later ? clip.start + duration - later.start : 0;
+  const room = overflow > 0 ? shiftClipsFrom(project, clip.trackId, later!.start, overflow) : project;
+  return replaceClip(room, { ...clip, speed: next, duration, keyframes });
+}
+
+/**
+ * Give a video clip's sound its own clip on an audio track and silence the original.
+ * Returns the new clip id, or null when the clip has no separable sound.
+ */
+export function separateAudio(project: Project, clipId: Id): { project: Project; newId: Id | null } {
+  const clip = project.clips[clipId];
+  if (clip?.type !== 'media' || clip.audioOnly || isClipLocked(project, clip) || clip.volume <= 0) return { project, newId: null };
+  const asset = project.assets[clip.assetId];
+  if (asset?.kind !== 'video' || !asset.hasAudio) return { project, newId: null };
+  const sound: MediaClip = { ...clip, id: createId('c_'), name: `${clip.name} (audio)`, audioOnly: true, keyframes: {} };
+  const silenced = replaceClip(project, { ...clip, volume: 0 });
+  return { project: insertClip(silenced, sound, { start: clip.start }), newId: sound.id };
+}
+
+/**
+ * Open a hole at `time` on `clip`'s track and put `still` in it. Used by freeze frame:
+ * the clip is cut at `time` and everything after the cut moves right by the still's length.
+ */
+export function insertStill(project: Project, clipId: Id, time: TimeMs, still: Clip): Project {
+  const clip = project.clips[clipId];
+  if (!clip || isClipLocked(project, clip)) return project;
+  const { project: cut } = splitClip(project, clipId, time);
+  const room = shiftClipsFrom(cut, clip.trackId, time, still.duration);
+  return replaceClip(room, { ...still, trackId: clip.trackId, start: round(time) });
 }
 
 /** Duplicate clips; each copy is placed right after its original (or on a new track). */

@@ -48,6 +48,12 @@ export function drawText(ctx: Ctx, text: string, s: TextStyle, w: number, h: num
     const pad = s.fontSize * 0.25;
     ctx.fillRect(-w / 2 - pad, -Math.max(h, total) / 2 - pad, w + pad * 2, Math.max(h, total) + pad * 2);
   }
+  // Canvas shadows ignore the transform, so the blur is scaled by hand to match every render size.
+  if (s.shadowColor && s.shadowBlur) {
+    const m = ctx.getTransform();
+    ctx.shadowColor = s.shadowColor;
+    ctx.shadowBlur = s.shadowBlur * Math.hypot(m.a, m.b);
+  }
   for (const line of lines) {
     if (s.strokeWidth > 0) {
       ctx.lineJoin = 'round';
@@ -59,4 +65,6 @@ export function drawText(ctx: Ctx, text: string, s: TextStyle, w: number, h: num
     ctx.fillText(line, x, y);
     y += lineH;
   }
+  ctx.shadowBlur = 0;
+  ctx.shadowColor = 'transparent';
 }

@@ -11,7 +11,9 @@ Built with Vue 3 + TypeScript, WebCodecs (via [mediabunny](https://mediabunny.de
 - **Projects** — create, rename, duplicate, delete. Everything autosaves to the browser (IndexedDB),
   including the imported media, so projects survive reloads and restarts.
 - **Media** — MP4 / MOV / WebM / MKV video, PNG / JPG / WebP / GIF images, MP3 / WAV / M4A / OGG audio.
-  Thumbnails, timeline filmstrips and audio waveforms are generated on import.
+  Thumbnails, timeline filmstrips and audio waveforms are generated on import, in the background.
+  Videos above 1280 px also get a smaller copy for smooth previewing; export always uses the original.
+- **Effects** — 16 transitions on cuts, filters and colour adjustments per clip, shapes and emoji stickers.
 - **Timeline** — multiple video and audio tracks, drag clips (also across tracks), trim edges,
   split (`S`), ripple delete, duplicate, copy/paste, snapping to clip edges and the playhead,
   zoom (`Ctrl/⌘ + wheel`), track hide / mute / lock.

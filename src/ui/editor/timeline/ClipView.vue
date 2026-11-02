@@ -9,6 +9,7 @@ import type { Asset, Clip } from '../../../core/types';
 import type { AssetPreview } from '../../../editor/Editor';
 import { keyframeTimes } from '../../../core/keyframes';
 import { timeToPx, pxToTime } from '../../../core/timeline';
+import { clipSpeed } from '../../../core/project';
 import { PEAKS_PER_SECOND } from '../../../engine/media/importer';
 
 const props = defineProps<{
@@ -25,13 +26,15 @@ const props = defineProps<{
 const emit = defineEmits<{
   body: [e: PointerEvent];
   trim: [e: PointerEvent, edge: 'start' | 'end'];
+  menu: [e: MouseEvent];
 }>();
 
 const left = computed(() => timeToPx(props.clip.start, props.zoom));
 const width = computed(() => Math.max(2, timeToPx(props.clip.duration, props.zoom)));
-const kind = computed(() => (props.clip.type === 'media' ? props.asset?.kind ?? 'missing' : props.clip.type));
+const kind = computed(() => (props.clip.type === 'media' ? (props.clip.audioOnly ? 'audio' : (props.asset?.kind ?? 'missing')) : props.clip.type));
+const speed = computed(() => clipSpeed(props.clip));
 const sourceStart = computed(() => (props.clip.type === 'media' ? props.clip.sourceStart : 0));
-const label = computed(() => props.clip.name);
+const label = computed(() => (speed.value === 1 ? props.clip.name : `${speed.value}× ${props.clip.name}`));
 /** Trim handles shrink on narrow clips so the middle stays grabbable for moving. */
 const trimWidth = computed(() => Math.min(8, width.value / 4) + 'px');
 
@@ -52,7 +55,7 @@ const tiles = computed(() => {
   const out: { x: number; pos: string; w: number }[] = [];
   for (let i = first; i < last && out.length < 400; i++) {
     const x = i * tw;
-    const t = sourceStart.value + pxToTime(x + tw / 2, props.zoom);
+    const t = sourceStart.value + pxToTime(x + tw / 2, props.zoom) * speed.value;
     const idx = Math.min(fs.count - 1, Math.max(0, Math.floor(t / fs.interval)));
     out.push({ x, w: tw, pos: `${-idx * tw}px 0` });
   }
@@ -83,8 +86,8 @@ function drawWave() {
   ctx.fillStyle = kind.value === 'audio' ? 'rgba(160, 240, 210, 0.75)' : 'rgba(200, 220, 255, 0.55)';
   const mid = h / 2;
   for (let x = 0; x < w; x++) {
-    const t0 = sourceStart.value + pxToTime(visible.value.a + x, props.zoom);
-    const t1 = sourceStart.value + pxToTime(visible.value.a + x + 1, props.zoom);
+    const t0 = sourceStart.value + pxToTime(visible.value.a + x, props.zoom) * speed.value;
+    const t1 = sourceStart.value + pxToTime(visible.value.a + x + 1, props.zoom) * speed.value;
     const i0 = Math.floor((t0 / 1000) * PEAKS_PER_SECOND);
     const i1 = Math.max(i0 + 1, Math.floor((t1 / 1000) * PEAKS_PER_SECOND));
     let m = 0;
@@ -94,7 +97,7 @@ function drawWave() {
   }
 }
 const hasWave = computed(() => !!props.preview?.peaks && (kind.value === 'audio' || (kind.value === 'video' && props.asset?.hasAudio)));
-watch([() => props.preview?.peaks, visible, () => props.zoom, sourceStart, () => (props.clip.type === 'media' ? props.clip.volume : 1)], () => drawWave(), { flush: 'post' });
+watch([() => props.preview?.peaks, visible, () => props.zoom, sourceStart, speed, () => (props.clip.type === 'media' ? props.clip.volume : 1)], () => drawWave(), { flush: 'post' });
 onMounted(drawWave);
 
 // ---- keyframe markers ----
@@ -114,6 +117,7 @@ const kfMarks = computed(() => {
     :data-clip-id="clip.id"
     data-testid="clip"
     @pointerdown="emit('body', $event)"
+    @contextmenu.prevent.stop="emit('menu', $event)"
   >
     <div v-if="tiles.length" class="film" :style="{ height: filmHeight + 'px' }">
       <div v-for="t in tiles" :key="t.x" class="tile" :style="{ ...filmBg, left: t.x + 'px', width: t.w + 'px', backgroundPosition: t.pos }" />
@@ -152,6 +156,9 @@ const kfMarks = computed(() => {
 }
 .clip.solid {
   background: var(--clip-solid);
+}
+.clip.shape {
+  background: #6d4fc4;
 }
 .clip.missing {
   background: repeating-linear-gradient(45deg, #3a1d22, #3a1d22 6px, #2a1418 6px, #2a1418 12px);
