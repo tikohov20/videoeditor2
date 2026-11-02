@@ -324,6 +324,44 @@ function onHandleDown(e: PointerEvent, node: SceneNode, handle: Handle) {
  * On a clip that was already selected, a double-click selects the one below it, wrapping to the top.
  * On a clip this double-click just selected, or with nothing below, it edits text in place.
  */
+// ---- cropping with handles ----
+const croppingNode = computed(() => selectedNodes.value.find((n) => n.clip.id === editor.cropping.value) ?? null);
+
+/** Drag a crop handle: its edges move through the source, and the box follows. */
+function onCropHandleDown(e: PointerEvent, node: SceneNode, handle: Exclude<Handle, 'rotate'>) {
+  if (e.button !== 0 || node.clip.type !== 'media') return;
+  e.stopPropagation();
+  if (editor.playing.value) editor.pause();
+  const id = node.clip.id;
+  const flipX = node.clip.flipX ? -1 : 1;
+  const flipY = node.clip.flipY ? -1 : 1;
+  const start = node.base ?? node.transform;
+  const c0 = node.clip.crop ?? { left: 0, top: 0, right: 0, bottom: 0 };
+  const from = eventToProject(e);
+  // One share of the source in project pixels.
+  const fullW = (start.width * start.scale) / (1 - c0.left - c0.right);
+  const fullH = (start.height * start.scale) / (1 - c0.top - c0.bottom);
+  const rad = (start.rotation * Math.PI) / 180;
+  const MIN_LEFT = 0.05;
+  drag(e, 'Crop', (ev) => {
+    const q = eventToProject(ev);
+    const wx = q.x - from.x;
+    const wy = q.y - from.y;
+    const dx = ((wx * Math.cos(rad) + wy * Math.sin(rad)) / fullW) * flipX;
+    const dy = ((-wx * Math.sin(rad) + wy * Math.cos(rad)) / fullH) * flipY;
+    const crop = { ...c0 };
+    const mirrored = (edge: string) => (flipX < 0 && (edge === 'w' || edge === 'e') ? (edge === 'w' ? 'e' : 'w') : flipY < 0 && (edge === 'n' || edge === 's') ? (edge === 'n' ? 's' : 'n') : edge);
+    for (const raw of handle) {
+      const edge = mirrored(raw);
+      if (edge === 'w') crop.left = Math.max(0, Math.min(1 - crop.right - MIN_LEFT, c0.left + dx));
+      if (edge === 'e') crop.right = Math.max(0, Math.min(1 - crop.left - MIN_LEFT, c0.right - dx));
+      if (edge === 'n') crop.top = Math.max(0, Math.min(1 - crop.bottom - MIN_LEFT, c0.top + dy));
+      if (edge === 's') crop.bottom = Math.max(0, Math.min(1 - crop.top - MIN_LEFT, c0.bottom - dy));
+    }
+    editor.setCrop(id, crop);
+  });
+}
+
 function onDblClick(e: MouseEvent) {
   const hits = nodesAt(eventToProject(e));
   const i = hits.findIndex((n) => editor.selection.value.includes(n.clip.id));
@@ -413,6 +451,12 @@ watch(editor.draggedAsset, (id) => {
   if (!id) dropActive.value = false;
 });
 
+/** A template's placeholder on screen: say what to do with it. Drawn here, so it never reaches the export. */
+const placeholderHint = computed(() => {
+  void editor.slowTime.value;
+  const p = nodesNow.value.find((n) => n.clip.type === 'solid' && n.clip.placeholder);
+  return p ? `${p.clip.name}: select it and add media from the Media tab, or drop media on it` : '';
+});
 const isEmpty = computed(() => Object.keys(editor.project.value.clips).length === 0);
 const handleSize = 9;
 </script>
@@ -433,7 +477,21 @@ const handleSize = 9;
           </template>
           <template v-for="n in selectedNodes" :key="n.clip.id">
             <polygon class="sel" :points="outline(n.transform)" />
-            <template v-if="selectedNodes.length === 1 && !isLockedNode(n) && !editingTextId">
+            <template v-if="croppingNode && croppingNode.clip.id === n.clip.id">
+              <rect
+                v-for="h in handlePoints(n.transform).handles"
+                :key="h.key"
+                class="handle crop"
+                :data-crop="h.key"
+                :x="h.x - 6"
+                :y="h.y - 6"
+                width="12"
+                height="12"
+                :style="{ cursor: h.cursor }"
+                @pointerdown="onCropHandleDown($event, n, h.key)"
+              />
+            </template>
+            <template v-else-if="selectedNodes.length === 1 && !isLockedNode(n) && !editingTextId">
               <line class="rot-line" :x1="handlePoints(n.transform).top.x" :y1="handlePoints(n.transform).top.y" :x2="handlePoints(n.transform).rotate.x" :y2="handlePoints(n.transform).rotate.y" />
               <circle
                 class="handle rot"
@@ -486,6 +544,7 @@ const handleSize = 9;
         <b>{{ editor.recordCountdown.value }}</b>
         <span>Recording starts soon. Click the microphone to cancel.</span>
       </div>
+      <div v-if="placeholderHint" class="placeholder-hint" data-testid="placeholder-hint">{{ placeholderHint }}</div>
       <div v-if="isEmpty" class="empty">
         <Upload :size="26" />
         <div>Import media and drag it here or onto the timeline</div>
@@ -549,6 +608,10 @@ const handleSize = 9;
   stroke: var(--accent);
   stroke-width: 1.5;
 }
+.handle.crop {
+  fill: var(--accent);
+  stroke: white;
+}
 .handle.rot {
   cursor: grab;
 }
@@ -590,6 +653,20 @@ const handleSize = 9;
   background: transparent;
   color: var(--text-1);
   font-size: 11px;
+}
+.placeholder-hint {
+  position: absolute;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  max-width: 80%;
+  padding: 4px 10px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.7);
+  color: white;
+  font-size: 12px;
+  text-align: center;
+  pointer-events: none;
 }
 .countdown {
   position: absolute;

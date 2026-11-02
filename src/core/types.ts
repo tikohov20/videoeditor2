@@ -34,8 +34,17 @@ export interface Project {
   tracks: Track[];
   /** Points in time the user marked on the ruler. */
   markers?: Marker[];
+  /** Words recognised in each asset's sound, kept so they are only worked out once. */
+  transcripts?: Record<Id, { model: string; language: string | null; words: TranscriptWord[] }>;
   /** All clips, keyed by id. A clip references its track via `trackId`. */
   clips: Record<Id, Clip>;
+}
+
+/** One recognised word. Times are in the source file. */
+export interface TranscriptWord {
+  text: string;
+  start: TimeMs;
+  end: TimeMs;
 }
 
 export interface Marker {
@@ -60,6 +69,10 @@ export interface Asset {
   hasAudio?: boolean;
   /** This file is another asset played backwards. */
   reverseOf?: Id;
+  /** This file is another asset's sound with noise reduced. */
+  denoiseOf?: Id;
+  /** This file shows where the subject is in another asset: white is kept. Hidden from the media bin. */
+  matteOf?: Id;
   createdAt: number;
 }
 
@@ -106,7 +119,7 @@ export interface Keyframe {
 }
 
 /** Everything that can hold keyframes: the transform, a media clip's volume, and filter values. */
-export type KeyframeProp = AnimatableProp | 'volume' | `filter.${FilterProp}`;
+export type KeyframeProp = AnimatableProp | 'volume' | `filter.${FilterProp}` | `mask.${MaskProp}`;
 
 export type KeyframeMap = Partial<Record<KeyframeProp, Keyframe[]>>;
 
@@ -139,6 +152,7 @@ export interface VisualClipBase extends ClipBase {
   mask?: ClipMask;
   animIn?: ClipAnimation;
   animOut?: ClipAnimation;
+  loop?: ClipLoop;
 }
 
 export interface Crop {
@@ -173,6 +187,19 @@ export interface ClipAnimation {
   type: AnimationType;
   duration: TimeMs;
 }
+
+export type LoopType = 'pulse' | 'wiggle' | 'float' | 'shake' | 'spin' | 'blink';
+
+/** Motion that repeats for as long as the clip runs. */
+export interface ClipLoop {
+  type: LoopType;
+  /** Length of one cycle. */
+  period: TimeMs;
+}
+
+/** The mask values that can animate. */
+export type MaskProp = 'x' | 'y' | 'width' | 'height' | 'feather';
+export const MASK_PROPS: readonly MaskProp[] = ['x', 'y', 'width', 'height', 'feather'];
 
 /** Colour and blur adjustments. Absent values are neutral. */
 export interface ClipFilter {
@@ -230,6 +257,8 @@ export interface MediaClip extends VisualClipBase {
   speed?: number;
   /** Keep the original pitch when `speed` is not 1. Absent = true. */
   keepPitch?: boolean;
+  /** Asset whose picture says what to keep: the subject, with the background cut away. */
+  matte?: Id;
   /** Plays only the sound of a video asset (see `separateAudio`). Lives on an audio track. */
   audioOnly?: boolean;
 }
@@ -256,11 +285,15 @@ export interface TextClip extends VisualClipBase {
   type: 'text';
   text: string;
   style: TextStyle;
+  /** When each word is spoken (ms after the clip start), for captions shown word by word. */
+  wordStarts?: TimeMs[];
 }
 
 export interface SolidClip extends VisualClipBase {
   type: 'solid';
   color: string;
+  /** Stands in for media in a template, until the user fills it. */
+  placeholder?: boolean;
 }
 
 export type ShapeKind =

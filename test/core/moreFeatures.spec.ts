@@ -4,9 +4,11 @@ import { parseCaptions } from '../../src/core/captions';
 import { audioGainAt, buildAudioPlan, buildScene } from '../../src/core/scene';
 import { collectSnapTargets } from '../../src/core/timeline';
 import { clipVolumeAt, resolveFilter } from '../../src/core/keyframes';
-import { clipEnd, createAdjustmentClip, createProject, createTextClip } from '../../src/core/project';
+import { clipEnd, clipsOnTrack, createAdjustmentClip, createProject, createTextClip } from '../../src/core/project';
 import type { MediaClip, Project } from '../../src/core/types';
-import { projectWith } from './fixtures';
+import { makeAsset, projectWith } from './fixtures';
+import { TEMPLATES, projectFromTemplate } from '../../src/core/templates';
+import { loadProject } from '../../src/core/migrate';
 
 const media = (p: Project, id: string) => p.clips[id] as MediaClip;
 
@@ -225,5 +227,167 @@ describe('reverseClip', () => {
     // Source 1..3 s of a 10 s file is 7..9 s of its reversed copy.
     expect(media(p, clipIds[0]).sourceStart).toBe(7000);
     expect(media(p, clipIds[0]).assetId).toBe('rev');
+  });
+});
+
+describe('removeSourceRanges', () => {
+  it('cuts by source time, closes the gaps and moves later clips', () => {
+    const { project, clipIds } = projectWith('video', [{ start: 0, duration: 8000 }, { start: 8000, duration: 1000 }]);
+    const { project: p, ids } = cmd.removeSourceRanges(project, clipIds[0], [{ start: 2000, end: 3000 }, { start: 5000, end: 6000 }]);
+    expect(ids).toHaveLength(3);
+    const parts = ids.map((id) => media(p, id));
+    expect(parts.map((c) => [c.start, c.duration, c.sourceStart])).toEqual([[0, 2000, 0], [2000, 2000, 3000], [4000, 2000, 6000]]);
+    expect(p.clips[clipIds[1]].start).toBe(6000);
+  });
+
+  it('counts speed, and handles cuts at both ends', () => {
+    const { project, clipIds } = projectWith('video', [{ start: 1000, duration: 8000 }]);
+    const fast = cmd.setClipSpeed(project, clipIds[0], 2);
+    const { project: p, ids } = cmd.removeSourceRanges(fast, clipIds[0], [{ start: 0, end: 1000 }, { start: 7000, end: 8000 }]);
+    expect(ids).toHaveLength(1);
+    const c = media(p, ids[0]);
+    expect([c.start, c.duration, c.sourceStart]).toEqual([1000, 3000, 1000]);
+  });
+
+  it('leaves locked clips alone', () => {
+    const { project, clipIds, trackId } = projectWith('video', [{ start: 0 }]);
+    const locked = cmd.updateTrack(project, trackId, { locked: true });
+    expect(cmd.removeSourceRanges(locked, clipIds[0], [{ start: 0, end: 1000 }]).project).toBe(locked);
+  });
+});
+
+describe('addMarkers', () => {
+  it('skips times already marked', () => {
+    const p = cmd.addMarkers(cmd.toggleMarker(createProject('M'), 1000, 1), [1005, 2000, 2000], 10);
+    expect(p.markers!.map((m) => m.time)).toEqual([1000, 2000]);
+  });
+});
+
+describe('loops', () => {
+  const settings = { width: 1000, height: 1000, fps: 30, background: '#000' };
+  const base = { x: 500, y: 500, width: 100, height: 100, scale: 1, rotation: 0, opacity: 1 };
+  const withLoop = (type: 'pulse' | 'spin' | 'blink' | 'float', period = 1000) => {
+    const project = createProject('L', settings);
+    return { ...createTextClip(project, project.tracks[0].id, 0, 'x'), loop: { type, period } };
+  };
+
+  it('start at rest and repeat', () => {
+    for (const type of ['pulse', 'spin', 'float'] as const) {
+      expect(animate(withLoop(type), base, 0, settings).transform).toMatchObject(base);
+      expect(animate(withLoop(type), base, 2000, settings).transform.scale).toBeCloseTo(base.scale);
+    }
+  });
+
+  it('move while running', () => {
+    expect(animate(withLoop('spin'), base, 500, settings).transform.rotation).toBeCloseTo(180);
+    expect(animate(withLoop('pulse'), base, 500, settings).transform.scale).toBeCloseTo(1.1);
+    expect(animate(withLoop('blink'), base, 900, settings).transform.opacity).toBeLessThan(0.5);
+  });
+});
+
+describe('mask keyframes', () => {
+  it('animate in the scene, and need a mask to apply', () => {
+    const { project, clipIds } = projectWith('image', [{ start: 0 }]);
+    const id = clipIds[0];
+    let p = cmd.updateClip(project, id, { mask: { shape: 'circle', x: 0.5, y: 0.5, width: 0.2, height: 0.2, feather: 0 } } as never);
+    p = cmd.toggleKeyframe(p, id, 'mask.width', 0);
+    p = cmd.toggleKeyframe(p, id, 'mask.width', 1000);
+    p = cmd.setAnimatedValue(p, id, 'mask.width', 1, 1000);
+    expect(buildScene(p, 500)[0].mask?.width).toBeCloseTo(0.6);
+    const { project: cut, newId } = cmd.splitClip(p, id, 500);
+    expect(media(cut, newId!).keyframes['mask.width']).toBeTruthy();
+  });
+});
+
+describe('templates', () => {
+  it('each builds a valid project that renders and has no overlaps', () => {
+    for (const t of TEMPLATES) {
+      const p = projectFromTemplate(t, 'T');
+      expect(loadProject(JSON.parse(JSON.stringify(p))).id).toBe(p.id);
+      expect(Object.keys(p.clips).length).toBeGreaterThan(1);
+      expect(buildScene(p, 1000).length).toBeGreaterThan(0);
+      for (const track of p.tracks) {
+        const clips = clipsOnTrack(p, track.id);
+        for (let i = 1; i < clips.length; i++) expect(clips[i].start).toBeGreaterThanOrEqual(clipEnd(clips[i - 1]) - 0.001);
+      }
+      for (const c of Object.values(p.clips)) expect(c.trackId && p.tracks.some((tr) => tr.id === c.trackId)).toBe(true);
+    }
+  });
+
+  it('a placeholder gives media its place and effects, and fills the frame', () => {
+    const t = TEMPLATES.find((x) => x.id === 'slideshow')!;
+    const p = projectFromTemplate(t, 'S');
+    const slot = Object.values(p.clips).find((c) => c.name === 'Photo 1')!;
+    const asset = makeAsset('image', { width: 100, height: 100 });
+    const withAsset = cmd.addAsset(p, asset);
+    const filled = cmd.fillPlaceholder(withAsset, slot.id, asset);
+    expect(filled.clips[slot.id]).toBeUndefined();
+    const media2 = Object.values(filled.clips).find((c) => c.type === 'media')! as MediaClip;
+    expect(media2.start).toBe(0);
+    expect(media2.duration).toBe(4000);
+    expect(media2.transition?.type).toBe('dissolve');
+    expect(media2.transform.width * media2.transform.scale).toBeGreaterThanOrEqual(1920);
+    expect(media2.transform.height * media2.transform.scale).toBeGreaterThanOrEqual(1080);
+  });
+
+  it('refuses sound, and ordinary clips', () => {
+    const t = TEMPLATES[0];
+    const p = projectFromTemplate(t, 'S');
+    const slot = Object.values(p.clips).find((c) => c.type === 'solid')!;
+    const tone = makeAsset('audio');
+    expect(cmd.fillPlaceholder(p, slot.id, tone)).toBe(p);
+    const text = Object.values(p.clips).find((c) => c.type === 'text')!;
+    expect(cmd.fillPlaceholder(p, text.id, makeAsset('image'))).toBe(p);
+  });
+});
+
+describe('ripple move', () => {
+  const three = () => projectWith('image', [{ start: 0, duration: 1000 }, { start: 1000, duration: 2000 }, { start: 3000, duration: 1000 }]);
+
+  it('inserts between clips and closes the old place', () => {
+    const { project, clipIds: [a, b, c], trackId } = three();
+    // With `a` lifted out, `b` runs 0-2 s and `c` 2-3 s; 1.5 s is past the middle of `b`.
+    const p = cmd.rippleMoveClip(project, a, 1500);
+    expect(clipsOnTrack(p, trackId).map((x) => [x.id, x.start])).toEqual([[b, 0], [a, 2000], [c, 3000]]);
+  });
+
+  it('moves to the end, and to the start', () => {
+    const { project, clipIds: [a, b, c], trackId } = three();
+    expect(clipsOnTrack(cmd.rippleMoveClip(project, a, 99999), trackId).map((x) => [x.id, x.start])).toEqual([[b, 0], [c, 2000], [a, 3000]]);
+    expect(clipsOnTrack(cmd.rippleMoveClip(project, c, 0), trackId).map((x) => [x.id, x.start])).toEqual([[c, 0], [a, 1000], [b, 2000]]);
+  });
+
+  it('crosses tracks, closing behind and opening ahead', () => {
+    const { project, clipIds: [a, b, c], trackId } = three();
+    const added = cmd.addTrack(project, 'visual', 0);
+    const onOther = cmd.rippleMoveClip(added.project, b, 0, added.trackId);
+    expect(clipsOnTrack(onOther, added.trackId).map((x) => x.id)).toEqual([b]);
+    expect(clipsOnTrack(onOther, trackId).map((x) => [x.id, x.start])).toEqual([[a, 0], [c, 1000]]);
+  });
+
+  it('refuses locked tracks and the wrong kind', () => {
+    const { project, clipIds: [a], trackId } = three();
+    const audio = cmd.addTrack(project, 'audio');
+    expect(cmd.rippleMoveClip(audio.project, a, 0, audio.trackId)).toBe(audio.project);
+    const locked = cmd.updateTrack(project, trackId, { locked: true });
+    expect(cmd.rippleMoveClip(locked, a, 0)).toBe(locked);
+  });
+});
+
+describe('moveClipsAcross', () => {
+  it('moves a group up a track, keeping offsets', () => {
+    const { project, clipIds: [a, b], trackId } = projectWith('image', [{ start: 0, duration: 1000 }, { start: 1000, duration: 1000 }]);
+    const added = cmd.addTrack(project, 'visual', 0);
+    const p = cmd.moveClipsAcross(added.project, [a, b], 500, -1);
+    expect([p.clips[a].trackId, p.clips[b].trackId]).toEqual([added.trackId, added.trackId]);
+    expect([p.clips[a].start, p.clips[b].start]).toEqual([500, 1500]);
+    expect(p.clips[a].trackId).not.toBe(trackId);
+  });
+
+  it('stays on the tracks when the shift has nowhere to go', () => {
+    const { project, clipIds: [a], trackId } = projectWith('image', [{ start: 0, duration: 1000 }]);
+    const p = cmd.moveClipsAcross(project, [a], 100, 1);
+    expect(p.clips[a].trackId).toBe(trackId);
+    expect(p.clips[a].start).toBe(100);
   });
 });

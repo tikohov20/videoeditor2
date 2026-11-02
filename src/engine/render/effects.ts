@@ -48,6 +48,8 @@ const COLOR = `#version 300 es
 precision highp float;
 in vec2 uv; out vec4 color;
 uniform sampler2D image;
+uniform sampler2D matte;
+uniform bool matteOn;
 uniform vec2 texel;
 uniform float brightness, contrast, saturation, hue, temperature, tint, sepia, vignette, sharpen;
 uniform bool keyOn;
@@ -64,6 +66,7 @@ void main() {
   if (src.a <= 0.0) { color = vec4(0.0); return; }
   vec3 c = src.rgb / src.a;
   float alpha = src.a;
+  if (matteOn) alpha *= dot(texture(matte, uv).rgb, LUMA);
   if (keyOn) {
     // Compare colour only (not lightness), so shadows on the screen key out too.
     mat3 toChroma = mat3(-0.169, 0.5, 0.0, -0.331, -0.419, 0.0, 0.5, -0.081, 0.0);
@@ -174,6 +177,8 @@ interface Target {
 export interface EffectSide {
   source: TexImageSource;
   filter?: ClipFilter;
+  /** Same size as `source`. Bright keeps the picture, dark removes it. */
+  matte?: TexImageSource;
 }
 
 class EffectCompositor {
@@ -184,6 +189,7 @@ class EffectCompositor {
   private colorPass: Pass;
   private transition: Pass;
   private sources: WebGLTexture[];
+  private mattes: WebGLTexture[];
   /** [side][blur horizontal, blur vertical, colour] */
   private targets: Target[][];
   private width = 0;
@@ -201,6 +207,7 @@ class EffectCompositor {
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
     gl.disable(gl.BLEND);
     this.sources = [this.texture(), this.texture()];
+    this.mattes = [this.texture(), this.texture()];
     this.targets = [0, 1].map(() => [0, 1, 2].map(() => ({ texture: this.texture(), framebuffer: gl.createFramebuffer()! })));
   }
 
@@ -276,8 +283,12 @@ class EffectCompositor {
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, current);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, side.source);
-    const f = side.filter;
-    if (!f || isNeutralFilter(f)) return current;
+    const f = side.filter ?? {};
+    if (isNeutralFilter(f) && !side.matte) return current;
+    if (side.matte) {
+      gl.bindTexture(gl.TEXTURE_2D, this.mattes[index]);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, side.matte);
+    }
     const [h, v, c] = this.targets[index];
     if (f.blur) {
       const radius = f.blur * scale;
@@ -291,8 +302,9 @@ class EffectCompositor {
       }
     }
     const input = current;
-    this.draw(this.colorPass, c, { image: input }, (g) => {
+    this.draw(this.colorPass, c, { image: input, matte: this.mattes[index] }, (g) => {
       const u = (name: string) => this.colorPass.uniform(name);
+      g.uniform1i(u('matteOn'), side.matte ? 1 : 0);
       g.uniform2f(u('texel'), 1 / this.width, 1 / this.height);
       g.uniform1i(u('keyOn'), f.keyColor ? 1 : 0);
       if (f.keyColor) {

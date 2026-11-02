@@ -70,10 +70,9 @@ test.describe('transitions', () => {
     await page.getByTestId('transition-dissolve').click();
     await expect(page.getByTestId('transition-band')).toHaveCount(1);
     await goToCut(page);
-    await expect.poll(async () => (await pixel(page)).r).toBeGreaterThan(130);
-    let c = await pixel(page);
     // Half way between red (240, 82, 82) and blue (79, 140, 255).
-    expect(Math.abs(c.r - 160)).toBeLessThan(25);
+    await expect.poll(async () => Math.abs((await pixel(page)).r - 160)).toBeLessThan(25);
+    let c = await pixel(page);
     expect(Math.abs(c.b - 168)).toBeLessThan(25);
 
     await page.keyboard.press('Home');

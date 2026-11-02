@@ -7,6 +7,8 @@ export default defineConfig({
   resolve: {
     alias: { '@': '/src' },
   },
+  // The model library loads parts of itself on demand, which needs module workers.
+  worker: { format: 'es' },
   build: {
     target: 'es2022',
     sourcemap: true,

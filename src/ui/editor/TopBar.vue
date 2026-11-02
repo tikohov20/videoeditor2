@@ -70,6 +70,21 @@ async function back() {
 </template>
 
 <style scoped>
+@media (max-width: 820px) {
+  .status,
+  .bar .btn.primary :deep(svg) {
+    display: none;
+  }
+  .name {
+    max-width: 90px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .bar .icon-btn[title^='Keyboard'] {
+    display: none;
+  }
+}
 .bar {
   display: flex;
   align-items: center;

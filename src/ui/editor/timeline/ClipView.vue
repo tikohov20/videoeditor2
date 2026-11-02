@@ -36,7 +36,8 @@ const speed = computed(() => clipSpeed(props.clip));
 const sourceStart = computed(() => (props.clip.type === 'media' ? props.clip.sourceStart : 0));
 const label = computed(() => (speed.value === 1 ? props.clip.name : `${speed.value}× ${props.clip.name}`));
 /** Trim handles shrink on narrow clips so the middle stays grabbable for moving. */
-const trimWidth = computed(() => Math.min(8, width.value / 4) + 'px');
+const coarse = window.matchMedia('(pointer: coarse)').matches;
+const trimWidth = computed(() => Math.min(coarse ? 16 : 8, width.value / 4) + 'px');
 
 /** Part of the clip that is on screen, in clip-local px. */
 const visible = computed(() => {
@@ -135,6 +136,8 @@ const kfMarks = computed(() => {
 
 <style scoped>
 .clip {
+  /* Dragging a clip by touch moves the clip; scrolling is for the empty parts of the timeline. */
+  touch-action: none;
   position: absolute;
   top: 2px;
   left: 0;

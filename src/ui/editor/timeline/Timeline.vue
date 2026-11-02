@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import {
-  AudioLines, Blend, Eye, EyeOff, Flag, Lock, Magnet, Maximize2, Plus, Scissors, Trash2, Unlock, Volume2, VolumeX, ZoomIn, ZoomOut, Film,
+  AudioLines, Blend, Eye, EyeOff, Flag, ListStart, Lock, Magnet, Maximize2, Plus, Scissors, Trash2, Unlock, Volume2, VolumeX, ZoomIn, ZoomOut, Film,
 } from '@lucide/vue';
 import { ASSET_DRAG_TYPE, TRANSITION_DRAG_TYPE, useEditor } from '../context';
 import { dragExited, pointerDrag } from '../pointerDrag';
@@ -9,7 +9,7 @@ import ClipView from './ClipView.vue';
 import TimeRuler from './TimeRuler.vue';
 import TimelineMenu from './TimelineMenu.vue';
 import * as cmd from '../../../core/commands';
-import { clipAfter, clipEnd, clipsOnTrack, createMediaClip, projectDuration, transitionSpan } from '../../../core/project';
+import { clipAfter, clipEnd, clipSpeed, clipsOnTrack, createMediaClip, projectDuration, transitionSpan } from '../../../core/project';
 import {
   collectSnapTargets, pxToTime, snapRange, snapTime, snapToFrame, timeToPx, zoomToFit, MAX_ZOOM, MIN_ZOOM,
 } from '../../../core/timeline';
@@ -19,7 +19,12 @@ import { vFocus } from '../../components/vFocus';
 
 const editor = useEditor();
 const scroller = ref<HTMLElement | null>(null);
-const HEADER_W = 184;
+const narrowQuery = window.matchMedia('(max-width: 820px)');
+const narrow = ref(narrowQuery.matches);
+const onNarrowChange = () => (narrow.value = narrowQuery.matches);
+narrowQuery.addEventListener('change', onNarrowChange);
+onBeforeUnmount(() => narrowQuery.removeEventListener('change', onNarrowChange));
+const headerW = computed(() => (narrow.value ? 76 : 184));
 const RULER_H = 28;
 const laneHeight = (t: Track) => (t.kind === 'audio' ? 48 : 60);
 
@@ -45,6 +50,9 @@ const contentWidth = computed(() => {
 // ---------------------------------------------------------------------------
 const scrollLeft = ref(0);
 const viewW = ref(800);
+watch(headerW, () => {
+  if (scroller.value) viewW.value = scroller.value.clientWidth - headerW.value;
+});
 const BUCKET = 512;
 /** Visible px range rounded to buckets so clips only re-render every BUCKET px of scroll. */
 const viewRange = computed(() => ({
@@ -59,10 +67,10 @@ function onScroll() {
 let ro: ResizeObserver | null = null;
 onMounted(() => {
   ro = new ResizeObserver(() => {
-    viewW.value = (scroller.value?.clientWidth ?? 800) - HEADER_W;
+    viewW.value = (scroller.value?.clientWidth ?? 800) - headerW.value;
   });
   ro.observe(scroller.value!);
-  viewW.value = scroller.value!.clientWidth - HEADER_W;
+  viewW.value = scroller.value!.clientWidth - headerW.value;
   if (Object.keys(project.value.clips).length) fit();
   editor.zoomAnchored = zoomBy;
 });
@@ -97,7 +105,7 @@ function onWheel(e: WheelEvent) {
   if (e.ctrlKey || e.metaKey) {
     e.preventDefault();
     const rect = scroller.value!.getBoundingClientRect();
-    const anchor = Math.max(0, e.clientX - rect.left - HEADER_W);
+    const anchor = Math.max(0, e.clientX - rect.left - headerW.value);
     setZoomAround(zoom.value * Math.exp(-e.deltaY * 0.0025), anchor);
   }
 }
@@ -123,7 +131,7 @@ const zoomSlider = computed({
 // ---------------------------------------------------------------------------
 function xToTime(clientX: number): number {
   const rect = scroller.value!.getBoundingClientRect();
-  return Math.max(0, pxToTime(clientX - rect.left - HEADER_W + scroller.value!.scrollLeft, zoom.value));
+  return Math.max(0, pxToTime(clientX - rect.left - headerW.value + scroller.value!.scrollLeft, zoom.value));
 }
 
 /** Track under a client Y coordinate (or null when outside lanes). */
@@ -165,7 +173,7 @@ function track(e: PointerEvent, label: string, cursor: string, onMove: (ev: Poin
     if (!el || !last) return;
     const r = el.getBoundingClientRect();
     const speed = (dist: number) => Math.ceil(((EDGE_PX - Math.max(dist, 0)) / EDGE_PX) * 18);
-    const left = last.clientX - (r.left + HEADER_W);
+    const left = last.clientX - (r.left + headerW.value);
     const right = r.right - last.clientX;
     const top = last.clientY - (r.top + RULER_H);
     const bottom = r.bottom - last.clientY;
@@ -203,9 +211,35 @@ function isLocked(clip: Clip) {
   return tracks.value.find((t) => t.id === clip.trackId)?.locked ?? false;
 }
 
+/** Touch has no right button: holding still on a clip opens its menu. */
+const LONG_PRESS_MS = 500;
+function watchLongPress(e: PointerEvent, clip: Clip) {
+  if (e.pointerType !== 'touch') return;
+  const { clientX: x, clientY: y } = e;
+  const scrollerEl = scroller.value!;
+  const done = () => {
+    clearTimeout(timer);
+    scrollerEl.removeEventListener('pointermove', moved);
+    window.removeEventListener('pointerup', done);
+    window.removeEventListener('pointercancel', done);
+  };
+  const moved = (ev: PointerEvent) => {
+    if (Math.hypot(ev.clientX - x, ev.clientY - y) > 8) done();
+  };
+  const timer = setTimeout(() => {
+    done();
+    editor.cancel();
+    menu.value = { x, y, clip };
+  }, LONG_PRESS_MS);
+  scrollerEl.addEventListener('pointermove', moved);
+  window.addEventListener('pointerup', done);
+  window.addEventListener('pointercancel', done);
+}
+
 function onClipDown(e: PointerEvent, clip: Clip) {
   if (e.button !== 0) return;
   e.stopPropagation();
+  watchLongPress(e, clip);
   const additive = e.shiftKey || e.metaKey || e.ctrlKey;
   if (additive) {
     editor.toggleSelect(clip.id);
@@ -222,6 +256,8 @@ function onClipDown(e: PointerEvent, clip: Clip) {
   const groupClips = group.map((id) => project.value.clips[id]);
   const targets = collectSnapTargets(project.value, editor.time.value, new Set(group));
   let createdTrack: Id | null = null;
+  /** Ripple moves are worked out from the document as it was when the drag began. */
+  const dragBase = project.value;
 
   /** Where the grabbed clip should start, snapping by whichever edge of the moved clips is closest. */
   function snappedStart(start: number): number {
@@ -234,6 +270,16 @@ function onClipDown(e: PointerEvent, clip: Clip) {
     }
     snapLine.value = best?.target ?? null;
     return best?.start ?? start;
+  }
+
+  /** How many tracks of the same kind the pointer is away from the grabbed clip's track. */
+  function trackShiftFor(p: Parameters<typeof cmd.moveClip>[0], grabbed: Clip, ev: PointerEvent): number {
+    const over = trackAtY(ev.clientY);
+    if (!over) return 0;
+    const kind = cmd.trackKindForClip(p, grabbed);
+    if (over.kind !== kind) return 0;
+    const sameKind = p.tracks.filter((t) => t.kind === kind);
+    return sameKind.findIndex((t) => t.id === over.id) - sameKind.findIndex((t) => t.id === grabbed.trackId);
   }
 
   function moveSingle(p: Parameters<typeof cmd.moveClip>[0], start: number, ev: PointerEvent) {
@@ -276,7 +322,16 @@ function onClipDown(e: PointerEvent, clip: Clip) {
       start = snapToFrame(start, project.value.settings.fps);
       if (group.length > 1) {
         // `start` is where the grabbed clip should be; move the group by the remaining delta.
-        editor.apply('Move clips', (p) => cmd.moveClipsNearest(p, group, start - (p.clips[startClip.id]?.start ?? startClip.start)));
+        editor.apply('Move clips', (p) => {
+          const grabbed = p.clips[startClip.id] ?? startClip;
+          return cmd.moveClipsAcross(p, group, start - grabbed.start, trackShiftFor(p, grabbed, ev));
+        });
+      } else if (editor.rippleMode.value) {
+        const over = trackAtY(ev.clientY);
+        // The clip's own middle decides its place, and a blocked track falls back to its own.
+        const moved = cmd.rippleMoveClip(dragBase, startClip.id, start + startClip.duration / 2, over?.id);
+        const result = moved === dragBase ? cmd.rippleMoveClip(dragBase, startClip.id, start + startClip.duration / 2) : moved;
+        editor.apply('Move clip', () => result);
       } else {
         editor.apply('Move clip', (p) => moveSingle(p, start, ev));
       }
@@ -370,6 +425,21 @@ function onCutClick(clip: Clip) {
   if ('transition' in clip && clip.transition) editor.select([clip.id]);
   else editor.setTransition('dissolve', clip.id);
 }
+
+/** Pauses proposed for removal on a clip, in lane px. */
+const silenceBands = computed(() => {
+  const proposal = editor.silenceProposal.value;
+  const clip = proposal && project.value.clips[proposal.clipId];
+  if (!proposal || clip?.type !== 'media') return null;
+  const speed = clipSpeed(clip);
+  return {
+    trackId: clip.trackId,
+    bands: proposal.ranges.map((r) => ({
+      x: timeToPx(clip.start + (r.start - clip.sourceStart) / speed, zoom.value),
+      w: timeToPx((r.end - r.start) / speed, zoom.value),
+    })),
+  };
+});
 
 // A right-click selects what it lands on, so the menu's actions apply to it.
 const menu = ref<{ x: number; y: number; clip?: Clip } | null>(null);
@@ -505,6 +575,7 @@ const totalLaneHeight = computed(() => tracks.value.reduce((s, t) => s + laneHei
     <div class="toolbar">
       <button class="icon-btn" :title="`Split at playhead (${formatKey('s')})`" data-testid="split" @click="editor.splitAtPlayhead()"><Scissors :size="16" /></button>
       <button class="icon-btn" :disabled="!editor.selection.value.length && !editor.selectedGap.value" :title="`Delete (${formatKey('Delete')})`" @click="editor.deleteSelection()"><Trash2 :size="16" /></button>
+      <button class="icon-btn" :class="{ active: editor.rippleMode.value }" :title="`Ripple mode: moving inserts and deleting closes the gap (${formatKey('r')})`" data-testid="ripple-mode" @click="editor.rippleMode.value = !editor.rippleMode.value"><ListStart :size="15" /></button>
       <button class="icon-btn" :title="`Add or remove a marker (${formatKey('m')})`" data-testid="add-marker" @click="editor.toggleMarker()"><Flag :size="15" /></button>
       <div class="sep" />
       <button class="icon-btn" :class="{ active: editor.snapping.value }" :title="`Snapping ${editor.snapping.value ? 'on' : 'off'} (N, hold Alt to invert)`" @click="editor.snapping.value = !editor.snapping.value">
@@ -518,7 +589,7 @@ const totalLaneHeight = computed(() => tracks.value.reduce((s, t) => s + laneHei
     </div>
 
     <div ref="scroller" class="scroller" :style="{ cursor: dragCursor }" @scroll="onScroll" @wheel="onWheel" @dragover="onDragOver" @dragleave="dragExited($event) && ((dropPreview = null), endTransitionDrag())" @drop="onDrop">
-      <div class="grid" :style="{ width: contentWidth + HEADER_W + 'px', gridTemplateColumns: `${HEADER_W}px ${contentWidth}px` }">
+      <div class="grid" :style="{ width: contentWidth + headerW + 'px', gridTemplateColumns: `${headerW}px ${contentWidth}px` }">
         <!-- corner -->
         <div class="corner" :style="{ height: RULER_H + 'px' }" />
         <!-- ruler -->
@@ -566,6 +637,9 @@ const totalLaneHeight = computed(() => tracks.value.reduce((s, t) => s + laneHei
             :style="{ height: laneHeight(t) + 'px' }"
             :data-track-id="t.id"
           >
+            <template v-if="silenceBands?.trackId === t.id">
+              <div v-for="b in silenceBands.bands" :key="b.x" class="silence-band" data-testid="silence-band" :style="{ transform: `translateX(${b.x}px)`, width: b.w + 'px' }" />
+            </template>
             <template v-for="cut in cuts.get(t.id)" :key="cut.clip.id">
               <div
                 v-if="cut.band"
@@ -614,7 +688,7 @@ const totalLaneHeight = computed(() => tracks.value.reduce((s, t) => s + laneHei
           <div v-if="dropPreview" class="drop-line" :style="{ transform: `translateX(${timeToPx(dropPreview.time, zoom)}px)`, height: totalLaneHeight + 'px' }" />
         </div>
         <!-- playhead line (the draggable head is drawn by the ruler) -->
-        <div class="playhead" :style="{ transform: `translateX(${HEADER_W + playheadX}px)` }" data-testid="playhead" />
+        <div class="playhead" :style="{ transform: `translateX(${headerW + playheadX}px)` }" data-testid="playhead" />
       </div>
     </div>
     <TimelineMenu v-if="menu" :x="menu.x" :y="menu.y" :clip="menu.clip && project.clips[menu.clip.id]" :gap="!!editor.selectedGap.value" @close="menu = null" />
@@ -766,6 +840,46 @@ const totalLaneHeight = computed(() => tracks.value.reduce((s, t) => s + laneHei
 }
 .lane.blocked {
   background: rgba(240, 82, 82, 0.12);
+}
+@media (max-width: 820px) {
+  .th {
+    padding: 0 2px;
+  }
+  .tname,
+  .tname-input,
+  .th > svg {
+    display: none;
+  }
+  .add-tracks {
+    flex-direction: column;
+    padding: 2px;
+  }
+  .add-tracks .btn {
+    padding: 0 2px;
+    font-size: 10px;
+  }
+  .zoom {
+    width: 70px;
+  }
+}
+@media (pointer: coarse) {
+  .cut {
+    display: grid;
+    width: 24px;
+    height: 24px;
+    margin-left: -4px;
+  }
+}
+.silence-band {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  left: 0;
+  z-index: 3;
+  border-radius: 3px;
+  background: rgba(240, 82, 82, 0.45);
+  border: 1px solid #f05252;
+  pointer-events: none;
 }
 .transition-band {
   position: absolute;

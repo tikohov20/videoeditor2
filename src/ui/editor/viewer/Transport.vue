@@ -112,6 +112,31 @@ const recordTitle = computed(() => {
     opacity: 0.45;
   }
 }
+@media (max-width: 820px) {
+  .transport {
+    grid-template-columns: auto 1fr;
+    padding: 0 6px;
+  }
+  .tc .muted {
+    display: none;
+  }
+  .controls {
+    justify-self: end;
+    gap: 0;
+  }
+  .right.muted {
+    display: none;
+  }
+  .rec {
+    position: absolute;
+    top: 50px;
+    left: 8px;
+    padding: 2px 8px;
+    border-radius: 6px;
+    background: rgba(0, 0, 0, 0.7);
+    z-index: 5;
+  }
+}
 .right {
   justify-self: end;
   font-size: 12px;

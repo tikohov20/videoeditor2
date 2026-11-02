@@ -7,7 +7,7 @@
  * - The number of live video decoders is capped; least-recently-used ones are disposed.
  */
 import type { Asset, Clip, Id } from '../../core/types';
-import type { SceneNode } from '../../core/scene';
+import { clipIdOfMatte, type SceneNode } from '../../core/scene';
 import { GifSource, ImageSource, VideoSource, type VisualSource } from './sources';
 
 export interface BlobProvider {
@@ -144,7 +144,7 @@ export class MediaManager {
    */
   async prepare(nodes: readonly SceneNode[]): Promise<void> {
     await Promise.all(
-      nodes.map(async (n) => {
+      nodes.flatMap((n) => (n.matte ? [n, n.matte] : [n])).map(async (n) => {
         if (!n.asset) return;
         const e = this.entryFor(n.clip, n.asset);
         const src = e?.source ?? (await e?.promise);
@@ -161,6 +161,7 @@ export class MediaManager {
 
   /** A clip is on screen or about to be during playback: make sure its sequential decode is running. */
   ensurePlaying(node: SceneNode) {
+    if (node.matte) this.ensurePlaying(node.matte);
     if (!this.playing || node.asset?.kind !== 'video') return;
     const e = this.entryFor(node.clip, node.asset);
     if (!e) return;
@@ -187,7 +188,7 @@ export class MediaManager {
 
   /** Dispose sources whose clip/asset no longer exists. */
   retain(clipIds: ReadonlySet<Id>, assetIds: ReadonlySet<Id>) {
-    for (const [k, e] of this.videos) if (!clipIds.has(k)) this.drop(this.videos, k, e);
+    for (const [k, e] of this.videos) if (!clipIds.has(clipIdOfMatte(k))) this.drop(this.videos, k, e);
     for (const [k, e] of this.shared) if (!assetIds.has(k)) this.drop(this.shared, k, e);
     for (const k of this.blobs.keys()) if (!assetIds.has(k)) this.blobs.delete(k);
     for (const k of this.proxies.keys()) if (!assetIds.has(k)) this.proxies.delete(k);

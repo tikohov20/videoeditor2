@@ -14,11 +14,13 @@ import type {
   Crop,
   FilterProp,
   KeyframeProp,
+  MaskProp,
   Easing,
   Id,
   MediaClip,
   Project,
   ProjectSettings,
+  TextStyle,
   TimeMs,
   Track,
   TrackKind,
@@ -34,6 +36,7 @@ import {
   clipSpeed,
   clipsOnTrack,
   createId,
+  createMediaClip,
   createTextClip,
   createTrack,
   maxClipDuration,
@@ -259,6 +262,48 @@ export function moveClipsNearest(project: Project, ids: readonly Id[], delta: Ti
   return moveClipsBy(project, ids, best);
 }
 
+/**
+ * Move a clip by inserting it: everything after its old place closes up, and whatever is at the new
+ * place moves over to make room. It lands at a clip boundary of the target track.
+ */
+export function rippleMoveClip(project: Project, clipId: Id, time: TimeMs, trackId?: Id): Project {
+  const clip = project.clips[clipId];
+  if (!clip || isClipLocked(project, clip)) return project;
+  const target = project.tracks.find((t) => t.id === (trackId ?? clip.trackId));
+  if (!target || target.locked || !clipFitsTrack(project, clip, target)) return project;
+  const clips = { ...project.clips };
+  for (const c of clipsOnTrack(project, clip.trackId)) {
+    if (c.id !== clip.id && c.start >= clipEnd(clip) - 0.001) clips[c.id] = { ...c, start: round(c.start - clip.duration) };
+  }
+  const closed = setClips(project, clips);
+  const others = clipsOnTrack(closed, target.id).filter((c) => c.id !== clipId);
+  const next = others.find((c) => time < c.start + c.duration / 2);
+  const at = next ? next.start : others.length ? clipEnd(others[others.length - 1]) : Math.max(0, round(time));
+  const shifted = { ...closed.clips };
+  for (const c of others) if (c.start >= at - 0.001) shifted[c.id] = { ...c, start: round(c.start + clip.duration) };
+  shifted[clipId] = { ...clip, trackId: target.id, start: at };
+  return setClips(closed, shifted);
+}
+
+/**
+ * Move clips in time and across tracks together. Each keeps its distance to the others in track order
+ * among tracks of its kind; when that does not fit, the clips stay on their tracks.
+ */
+export function moveClipsAcross(project: Project, ids: readonly Id[], delta: TimeMs, trackShift: number): Project {
+  if (!trackShift) return moveClipsNearest(project, ids, delta);
+  const clips = ids.map((id) => project.clips[id]).filter((c) => c && !isClipLocked(project, c));
+  const exclude = new Set(clips.map((c) => c.id));
+  const moved = { ...project.clips };
+  for (const c of clips) {
+    const kind = trackKindForClip(project, c);
+    const sameKind = project.tracks.filter((t) => t.kind === kind);
+    const target = sameKind[sameKind.findIndex((t) => t.id === c.trackId) + trackShift];
+    if (!target || target.locked || overlaps(project, target.id, c.start, c.duration, exclude)) return moveClipsNearest(project, ids, delta);
+    moved[c.id] = { ...c, trackId: target.id };
+  }
+  return moveClipsNearest(setClips(project, moved), ids, delta);
+}
+
 /** Remove the empty space at `time` on a track: later clips on that track slide left to close it. */
 export function closeGap(project: Project, trackId: Id, time: TimeMs): Project {
   const track = project.tracks.find((t) => t.id === trackId);
@@ -411,6 +456,87 @@ function withSpeed(clip: MediaClip, speed: number): MediaClip {
   return { ...clip, speed, duration: round(Math.max(MIN_CLIP_DURATION, clip.duration * k)), keyframes };
 }
 
+/**
+ * Cut stretches of source (ms) out of a clip and close the gaps, along with later clips on its track.
+ * Returns the parts that remain.
+ */
+export function removeSourceRanges(project: Project, clipId: Id, ranges: readonly { start: TimeMs; end: TimeMs }[]): { project: Project; ids: Id[] } {
+  const clip = project.clips[clipId];
+  if (clip?.type !== 'media' || isClipLocked(project, clip)) return { project, ids: [] };
+  const speed = clipSpeed(clip);
+  const toTimeline = (source: TimeMs) => clip.start + (source - clip.sourceStart) / speed;
+  const end = clipEnd(clip);
+  let next = project;
+  const ids = [clipId];
+  // From the last to the first, so earlier times stay valid and `clipId` stays the first part.
+  for (const r of [...ranges].sort((a, b) => b.start - a.start)) {
+    let from = Math.max(clip.start, toTimeline(r.start));
+    let to = Math.min(end, toTimeline(r.end));
+    // A part too short to exist goes with the cut.
+    if (from - clip.start < MIN_CLIP_DURATION) from = clip.start;
+    if (end - to < MIN_CLIP_DURATION) to = end;
+    if (to - from < MIN_CLIP_DURATION) continue;
+    const current = next.clips[clipId];
+    if (to < clipEnd(current)) {
+      const cut = splitClip(next, clipId, to);
+      next = cut.project;
+      if (cut.newId) ids.splice(1, 0, cut.newId);
+    }
+    let middle = clipId;
+    if (from > clip.start) {
+      const cut = splitClip(next, clipId, from);
+      next = cut.project;
+      middle = cut.newId ?? clipId;
+    }
+    next = rippleDelete(next, [middle]);
+    if (middle === clipId) ids.shift();
+  }
+  return { project: next, ids: ids.filter((id) => next.clips[id]) };
+}
+
+/** Add markers, leaving out any within `tolerance` of one already there. */
+export function addMarkers(project: Project, times: readonly TimeMs[], tolerance: TimeMs): Project {
+  const markers = [...(project.markers ?? [])];
+  for (const time of times) {
+    if (!markers.some((m) => Math.abs(m.time - time) <= tolerance)) markers.push({ id: createId('m_'), time: round(time) });
+  }
+  return { ...project, markers };
+}
+
+/** Use a cleaned copy of a clip's sound: an audio clip switches file, a video clip hands its sound to a new audio clip. */
+export function useCleanAudio(project: Project, clipId: Id, cleanAssetId: Id): { project: Project; id: Id | null } {
+  const clip = project.clips[clipId];
+  const clean = project.assets[cleanAssetId];
+  if (clip?.type !== 'media' || !clean || isClipLocked(project, clip)) return { project, id: null };
+  if (project.assets[clip.assetId]?.kind !== 'video') return { project: replaceClip(project, { ...clip, assetId: cleanAssetId }), id: clipId };
+  const sound: MediaClip = { ...clip, id: createId('c_'), assetId: cleanAssetId, name: `${clip.name} (clean audio)`, audioOnly: false, keyframes: {} };
+  const silenced = replaceClip(project, { ...clip, volume: 0, keyframes: { ...clip.keyframes, volume: undefined } });
+  return { project: insertClip(silenced, sound, { start: clip.start }), id: sound.id };
+}
+
+/** Put media where a template's placeholder is, taking its place, length and effects, and filling the frame. */
+export function fillPlaceholder(project: Project, clipId: Id, asset: Asset): Project {
+  const clip = project.clips[clipId];
+  if (clip?.type !== 'solid' || !clip.placeholder || isClipLocked(project, clip) || asset.kind === 'audio') return project;
+  const media = createMediaClip(project, asset, clip.trackId, clip.start);
+  const { width, height } = project.settings;
+  const scale = Math.max(width / media.transform.width, height / media.transform.height);
+  const filled: MediaClip = {
+    ...media,
+    duration: asset.kind === 'video' || asset.kind === 'gif' ? Math.min(clip.duration, media.duration) : clip.duration,
+    transform: { ...media.transform, scale, x: width / 2, y: height / 2 },
+    transition: clip.transition,
+    animIn: clip.animIn,
+    animOut: clip.animOut,
+    fadeIn: clip.fadeIn,
+    fadeOut: clip.fadeOut,
+    filter: clip.filter,
+  };
+  const without = { ...project.clips };
+  delete without[clipId];
+  return { ...project, clips: { ...without, [filled.id]: filled } };
+}
+
 /** Switch a clip to the reversed copy of its file, so the same part of the footage plays backwards. */
 export function reverseClip(project: Project, clipId: Id, reversedAssetId: Id): Project {
   const clip = project.clips[clipId];
@@ -418,7 +544,8 @@ export function reverseClip(project: Project, clipId: Id, reversedAssetId: Id): 
   if (clip?.type !== 'media' || isClipLocked(project, clip) || !asset?.durationMs) return project;
   const used = clip.duration * clipSpeed(clip);
   const sourceStart = round(Math.max(0, asset.durationMs - clip.sourceStart - used));
-  return replaceClip(project, { ...clip, assetId: reversedAssetId, sourceStart });
+  // The cut-out belongs to the forward file, so it does not carry over.
+  return replaceClip(project, { ...clip, assetId: reversedAssetId, sourceStart, matte: undefined });
 }
 
 /**
@@ -466,7 +593,7 @@ export function moveMarker(project: Project, id: Id, time: TimeMs): Project {
 }
 
 /** Add one text clip per cue on a new top track. Cues that overlap are shortened so clips never do. */
-export function addCaptions(project: Project, cues: readonly CaptionCue[]): { project: Project; ids: Id[]; trackId: Id } {
+export function addCaptions(project: Project, cues: readonly CaptionCue[], options: { style?: Partial<TextStyle>; wordByWord?: boolean } = {}): { project: Project; ids: Id[]; trackId: Id } {
   const added = addTrack(project, 'visual', 0);
   const { width, height } = project.settings;
   const fontSize = Math.round(height * 0.05);
@@ -475,12 +602,15 @@ export function addCaptions(project: Project, cues: readonly CaptionCue[]): { pr
   cues.forEach((cue, i) => {
     const end = Math.min(cue.end, cues[i + 1]?.start ?? Infinity);
     if (end - cue.start < MIN_CLIP_DURATION) return;
-    const base = createTextClip(project, added.trackId, cue.start, cue.text, { fontSize, fontWeight: 600, background: 'rgba(0,0,0,0.6)' });
+    const base = createTextClip(project, added.trackId, cue.start, cue.text, { fontSize, ...(options.style ?? { fontWeight: 600, background: 'rgba(0,0,0,0.6)' }) });
+    const timing = options.wordByWord && cue.words ? { wordStarts: cue.words.map((w) => round(w.start - cue.start)), animIn: { type: 'words' as const, duration: round(end - cue.start) } } : {};
     const lines = cue.text.split('\n').length;
     const clip = {
       ...base,
+      name: cue.text.split('\n').join(' '),
       duration: round(end - cue.start),
       transform: { ...base.transform, width: Math.round(width * 0.9), height: Math.round(fontSize * 1.2 * lines), y: Math.round(height * 0.88) },
+      ...timing,
     };
     clips[clip.id] = clip;
     ids.push(clip.id);
@@ -627,12 +757,14 @@ export function toggleKeyframe(project: Project, clipId: Id, prop: KeyframeProp,
 function baseValue(clip: Clip & VisualClipBase, prop: KeyframeProp): number {
   if (prop === 'volume') return clip.type === 'media' ? clip.volume : 0;
   if (prop.startsWith('filter.')) return clip.filter?.[prop.slice(7) as FilterProp] ?? 0;
+  if (prop.startsWith('mask.')) return clip.mask?.[prop.slice(5) as MaskProp] ?? 0;
   return clip.transform[prop as AnimatableProp];
 }
 
 function withBaseValue(clip: Clip & VisualClipBase, prop: KeyframeProp, value: number): Clip {
   if (prop === 'volume') return { ...clip, volume: value } as Clip;
   if (prop.startsWith('filter.')) return { ...clip, filter: { ...clip.filter, [prop.slice(7)]: value } } as Clip;
+  if (prop.startsWith('mask.')) return (clip.mask ? { ...clip, mask: { ...clip.mask, [prop.slice(5)]: value } } : clip) as Clip;
   return { ...clip, transform: { ...clip.transform, [prop]: value } } as Clip;
 }
 

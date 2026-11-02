@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from 'vue';
+import { cancelExport, dismissExport, downloadResult, exportDialogOpen, exportJob, isExporting, jobFileName, startExport } from '../exportJob';
 import { CheckCircle2, Download } from '@lucide/vue';
 import Modal from '../components/Modal.vue';
 import { useEditor } from './context';
-import { GIF_MAX_SIDE, chooseCodecs, exportAudio, exportGif, exportProject, downloadBlob, exportSupported, ExportCancelled, type ExportFile, type ExportQuality, type ExportResult } from '../../engine/export/exporter';
+import { GIF_MAX_SIDE, chooseCodecs, exportSupported, type ExportFile, type ExportQuality } from '../../engine/export/exporter';
 import { formatDuration } from '../../core/timeline';
 import { clipEnd } from '../../core/project';
 
@@ -37,7 +38,6 @@ type SaveFilePicker = (o: { suggestedName: string; types: { description: string;
 const picker = (window as unknown as { showSaveFilePicker?: SaveFilePicker }).showSaveFilePicker;
 const wantsFile = ref(!!picker && editor.duration > STREAM_AFTER_MS);
 const toFile = computed({ get: () => wantsFile.value && isVideo.value, set: (v) => (wantsFile.value = v) });
-const savedToFile = ref(false);
 
 const dims = computed(() => {
   const s = SIZES[sizeIndex.value];
@@ -48,27 +48,37 @@ const dims = computed(() => {
 });
 
 const duration = computed(() => bounds.value.to - bounds.value.from);
-const state = ref<'idle' | 'running' | 'done' | 'error'>('idle');
-const progress = ref(0);
-const stage = ref('');
-const error = ref('');
-const result = ref<ExportResult | null>(null);
-const elapsed = ref(0);
-let controller: AbortController | null = null;
-let started = 0;
+const job = computed(() => exportJob.value);
+const state = computed(() => job.value?.state ?? 'idle');
+const progress = computed(() => job.value?.progress ?? 0);
+const stage = computed(() => job.value?.stage ?? '');
+const error = computed(() => pickError.value || job.value?.error || '');
+const result = computed(() => job.value?.result ?? null);
+const savedToFile = computed(() => !!job.value?.savedToFile);
+const pickError = ref('');
+
+// A finished or failed export from earlier does not belong to a newly opened dialog.
+if (!isExporting()) dismissExport();
+exportDialogOpen.value = true;
+onBeforeUnmount(() => (exportDialogOpen.value = false));
 
 const baseName = computed(() => editor.project.value.name.replace(/[\\/:*?"<>|]+/g, '_') || 'video');
-const fileName = computed(() => `${baseName.value}.${result.value?.extension ?? 'mp4'}`);
+const fileName = computed(() => (job.value ? jobFileName(job.value) : `${baseName.value}.mp4`));
 const eta = computed(() => {
+  const elapsed = job.value?.elapsed ?? 0;
   if (progress.value < 0.03 || state.value !== 'running') return '';
-  const total = elapsed.value / progress.value;
-  return `${Math.max(0, Math.round((total - elapsed.value) / 1000))}s left`;
+  const total = elapsed / progress.value;
+  return `${Math.max(0, Math.round((total - elapsed) / 1000))}s left`;
 });
 
 async function start() {
   editor.pause();
+  dismissExport();
+  pickError.value = '';
   const project = editor.project.value;
-  const options = { ...dims.value, ...bounds.value, includeAudio: includeAudio.value };
+  const options = { ...dims.value, ...bounds.value, includeAudio: includeAudio.value, fps: fps.value, quality: quality.value };
+  // Everything must be on disk: the export reads media and the document as they are now.
+  await editor.save();
   let file: ExportFile | undefined;
   let codecs;
   try {
@@ -81,52 +91,14 @@ async function start() {
       file = await handle.createWritable();
     }
   } catch (e) {
-    if ((e as Error).name === 'AbortError') return;
-    error.value = (e as Error).message || String(e);
-    state.value = 'error';
+    if ((e as Error).name !== 'AbortError') pickError.value = (e as Error).message || String(e);
     return;
   }
-  savedToFile.value = !!file;
-  state.value = 'running';
-  progress.value = 0;
-  error.value = '';
-  controller = new AbortController();
-  started = performance.now();
-  try {
-    const getBlob = (id: string) => editor.media.getBlob(id);
-    const shared = {
-      signal: controller.signal,
-      onProgress: (p: { fraction: number; frame: number; totalFrames: number; stage: string }) => {
-        progress.value = p.fraction;
-        stage.value = p.stage === 'video' ? (isVideo.value || format.value === 'gif' ? `Rendering frame ${p.frame} / ${p.totalFrames}` : 'Mixing audio') : 'Finalizing';
-        elapsed.value = performance.now() - started;
-      },
-    };
-    if (format.value === 'audio') result.value = await exportAudio(project, getBlob, { ...bounds.value, ...shared });
-    else if (format.value === 'gif') result.value = await exportGif(project, getBlob, { ...options, fps: Math.min(fps.value, 20), quality: quality.value, ...shared });
-    else result.value = await exportProject(project, getBlob, { ...options, fps: fps.value, quality: quality.value, file, codecs, ...shared });
-    state.value = 'done';
-    progress.value = 1;
-    if (result.value.blob) downloadBlob(result.value.blob, fileName.value);
-  } catch (e) {
-    if (e instanceof ExportCancelled) {
-      state.value = 'idle';
-      return;
-    }
-    console.error(e);
-    error.value = (e as Error).message || String(e);
-    state.value = 'error';
-  }
+  void startExport(format.value, project, baseName.value, { ...options, file, codecs });
 }
 
-function cancel() {
-  controller?.abort();
-}
-function close() {
-  if (state.value === 'running') cancel();
-  emit('close');
-}
-onBeforeUnmount(() => controller?.abort());
+const cancel = cancelExport;
+const close = () => emit('close');
 const sizeMB = computed(() => (result.value ? (result.value.size / 1e6).toFixed(1) : ''));
 </script>
 
@@ -180,7 +152,7 @@ const sizeMB = computed(() => (result.value ? (result.value.size / 1e6).toFixed(
           <span />
         </template>
       </div>
-      <p class="muted">Duration {{ formatDuration(duration) }}. Rendering happens on your device; keep this tab open.</p>
+      <p class="muted">Duration {{ formatDuration(duration) }}. Rendering happens on your device; keep this tab open. You can keep editing meanwhile.</p>
 
       <div v-if="state === 'running' || state === 'done'" class="progress">
         <div class="bar"><div class="fill" :style="{ width: progress * 100 + '%' }" /></div>
@@ -191,14 +163,17 @@ const sizeMB = computed(() => (result.value ? (result.value.size / 1e6).toFixed(
       </div>
       <p v-if="state === 'done' && savedToFile" class="ok"><CheckCircle2 :size="16" /> Your video was saved to the file you chose.</p>
       <p v-else-if="state === 'done'" class="ok"><CheckCircle2 :size="16" /> Downloaded as <b>{{ fileName }}</b>.</p>
-      <p v-if="state === 'error'" class="err">Export failed: {{ error }}</p>
+      <p v-if="error" class="err">Export failed: {{ error }}</p>
     </template>
 
     <template #footer>
-      <button v-if="state === 'running'" class="btn" @click="cancel">Cancel export</button>
+      <template v-if="state === 'running'">
+        <button class="btn" @click="cancel">Cancel export</button>
+        <button class="btn" data-testid="export-background" title="The export keeps running while you edit or go back to your projects" @click="close">Continue in background</button>
+      </template>
       <template v-else>
         <button class="btn" @click="close">Close</button>
-        <button v-if="state === 'done' && result?.blob" class="btn" @click="downloadBlob(result.blob, fileName)"><Download :size="15" /> Download again</button>
+        <button v-if="state === 'done' && result?.blob" class="btn" @click="downloadResult"><Download :size="15" /> Download again</button>
         <button v-else-if="state !== 'done'" class="btn primary" :disabled="!exportSupported() || duration <= 0" data-testid="start-export" @click="start"><Download :size="15" /> Export</button>
       </template>
     </template>

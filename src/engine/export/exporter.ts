@@ -103,9 +103,12 @@ async function visualBlobs(project: Project, getBlob: (assetId: Id) => Promise<B
   // Only visual media crosses over; blobs are passed by reference, not copied.
   const blobs: Record<Id, Blob> = {};
   for (const c of Object.values(project.clips)) {
-    if (c.type !== 'media' || c.audioOnly || blobs[c.assetId] || project.assets[c.assetId]?.kind === 'audio') continue;
-    const b = await getBlob(c.assetId);
-    if (b) blobs[c.assetId] = b;
+    if (c.type !== 'media' || c.audioOnly || project.assets[c.assetId]?.kind === 'audio') continue;
+    for (const id of c.matte ? [c.assetId, c.matte] : [c.assetId]) {
+      if (blobs[id]) continue;
+      const b = await getBlob(id);
+      if (b) blobs[id] = b;
+    }
   }
   return blobs;
 }

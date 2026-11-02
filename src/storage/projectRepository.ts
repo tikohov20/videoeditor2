@@ -130,10 +130,11 @@ export class ProjectRepository {
       name: name ?? `${src.name} (copy)`,
       createdAt: now,
       updatedAt: now,
-      assets: Object.fromEntries(Object.values(src.assets).map((a) => [assetMap.get(a.id)!, { ...a, id: assetMap.get(a.id)!, reverseOf: a.reverseOf && assetMap.get(a.reverseOf) }])),
+      assets: Object.fromEntries(Object.values(src.assets).map((a) => [assetMap.get(a.id)!, { ...a, id: assetMap.get(a.id)!, reverseOf: a.reverseOf && assetMap.get(a.reverseOf), denoiseOf: a.denoiseOf && assetMap.get(a.denoiseOf), matteOf: a.matteOf && assetMap.get(a.matteOf) }])),
       clips: Object.fromEntries(
-        Object.values(src.clips).map((c) => [c.id, c.type === 'media' ? { ...c, assetId: assetMap.get(c.assetId) ?? c.assetId } : c]),
+        Object.values(src.clips).map((c) => [c.id, c.type === 'media' ? { ...c, assetId: assetMap.get(c.assetId) ?? c.assetId, matte: c.matte && assetMap.get(c.matte) } : c]),
       ),
+      transcripts: src.transcripts && Object.fromEntries(Object.entries(src.transcripts).map(([k, t]) => [assetMap.get(k) ?? k, t])),
     };
 
     const readTx = db.transaction(['media', 'derived']);

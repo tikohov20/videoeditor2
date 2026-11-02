@@ -8,7 +8,7 @@
  * UI components should call Editor methods rather than core commands directly.
  */
 import { shallowRef, type ShallowRef } from 'vue';
-import type { Asset, Clip, ClipFilter, Crop, KeyframeProp, Id, Project, TextStyle, TimeMs, Transform, TransitionType } from '../core/types';
+import type { Asset, Clip, ClipFilter, ClipLoop, Crop, KeyframeProp, TranscriptWord, Id, Project, TextStyle, TimeMs, Transform, TransitionType } from '../core/types';
 import * as cmd from '../core/commands';
 import { History } from '../core/history';
 import {
@@ -21,20 +21,25 @@ import {
   createTextClip,
   DEFAULT_TRANSITION_DURATION,
   clipAfter,
+  clipSpeed,
+  clipsOnTrack,
   projectDuration,
   type ShapePreset,
 } from '../core/project';
-import { buildScene, sourceTimeFor } from '../core/scene';
+import { buildAudioPlan, buildScene, sourceTimeFor } from '../core/scene';
+import { detectBeats, duckingKeyframes, findActiveRanges, findQuietRanges, type TimeRange } from '../core/audioAnalysis';
 import { DEFAULT_ZOOM, clamp, clampZoom, frameDuration, gapAt, snapToFrame } from '../core/timeline';
 import { ProjectRepository, derivedKeys } from '../storage/projectRepository';
 import { MediaManager } from '../engine/media/mediaManager';
 import { AudioPreview } from '../engine/audio/audioPreview';
-import { ImportError, probeFile, type Filmstrip } from '../engine/media/importer';
+import { ImportError, PEAKS_PER_SECOND, probeFile, type Filmstrip } from '../engine/media/importer';
 import { MediaJobs } from '../engine/media/mediaJobs';
 import { needsProxy } from '../engine/media/mediaTasks';
 import { VideoSource } from '../engine/media/sources';
 import { resolveTransform } from '../core/keyframes';
-import { parseCaptions } from '../core/captions';
+import { parseCaptions, type CaptionCue } from '../core/captions';
+import { CAPTION_STYLES, fillerRanges, wordsToCues } from '../core/transcript';
+import { AiCancelled, AiJobs, type AiProgress } from '../engine/ai/aiJobs';
 import { downloadBlob, exportFrame } from '../engine/export/exporter';
 import { renderScene } from '../engine/render/renderer';
 
@@ -102,6 +107,18 @@ export class Editor {
   readonly recordCountdown = shallowRef<number | null>(null);
   /** `performance.now()` when the recording started. */
   readonly recordingSince = shallowRef<number | null>(null);
+  /** Moving a clip inserts it between others, and deleting closes the gap. */
+  readonly rippleMode = shallowRef(false);
+  /** Clip whose edges the preview handles crop instead of resize. */
+  readonly cropping = shallowRef<Id | null>(null);
+  /** Pauses found in a clip's sound, waiting for the user to accept them (source ms). */
+  readonly silenceProposal = shallowRef<{ clipId: Id; ranges: TimeRange[] } | null>(null);
+  /** Background removal in progress. */
+  readonly matteJob = shallowRef<{ clipId: Id; stage: AiProgress['stage']; fraction: number } | null>(null);
+  /** Auto-captions in progress. */
+  readonly captionJob = shallowRef<{ stage: AiProgress['stage'] | 'start'; fraction: number; clipName: string } | null>(null);
+  /** Clip whose sound is being cleaned, with progress 0..1. */
+  readonly denoising = shallowRef<{ clipId: Id; progress: number } | null>(null);
   /** Clip being reversed, with progress 0..1. */
   readonly reversing = shallowRef<{ clipId: Id; progress: number } | null>(null);
   readonly saveStatus = shallowRef<SaveStatus>('saved');
@@ -142,6 +159,7 @@ export class Editor {
   private recordCancelled = false;
   /** Separate workers, so a long preview copy never holds up thumbnails and waveforms. */
   private previewJobs = new MediaJobs();
+  private ai = new AiJobs();
   private proxyJobs = new MediaJobs();
 
   constructor(
@@ -246,7 +264,10 @@ export class Editor {
   private setProject(p: Project, markDirty = true) {
     const prev = this.project.value;
     this.project.value = p;
-    if (prev.clips !== p.clips || prev.tracks !== p.tracks) this.selectedGap.value = null;
+    if (prev.clips !== p.clips || prev.tracks !== p.tracks) {
+      this.selectedGap.value = null;
+      this.silenceProposal.value = null;
+    }
     this.syncHistoryFlags();
     this.clampPlayheadAfterShrink(prev, p);
     if (prev.assets !== p.assets || prev.clips !== p.clips) {
@@ -337,6 +358,7 @@ export class Editor {
 
   select(ids: Id[]) {
     this.selectedGap.value = null;
+    if (this.cropping.value && !ids.includes(this.cropping.value)) this.cropping.value = null;
     const cur = this.selection.value;
     if (cur.length === ids.length && cur.every((id, i) => id === ids[i])) return;
     this.selection.value = ids;
@@ -636,6 +658,16 @@ export class Editor {
     const p = this.project.value;
     const asset = p.assets[assetId];
     if (!asset) return null;
+    // A template's placeholder takes the media: when selected, or when it is dropped onto one.
+    const selected = this.selectedClips.length === 1 ? this.selectedClips[0] : null;
+    const target = selected?.type === 'solid' && selected.placeholder ? selected : trackId ? clipsOnTrack(p, trackId).find((c) => c.type === 'solid' && c.placeholder && time >= c.start && time < clipEnd(c)) : undefined;
+    if (target && asset.kind !== 'audio') {
+      const before = new Set(Object.keys(p.clips));
+      this.apply('Fill placeholder', (proj) => cmd.fillPlaceholder(proj, target.id, asset));
+      const added = Object.keys(this.project.value.clips).find((id) => !before.has(id)) ?? null;
+      if (added) this.select([added]);
+      return added;
+    }
     const clip = createMediaClip(p, asset, trackId ?? p.tracks[0].id, time);
     this.apply(`Add ${asset.name}`, (proj) => cmd.insertClip(proj, clip, { trackId, start: time }), [clip.id]);
     return clip.id;
@@ -662,9 +694,9 @@ export class Editor {
     return clip.id;
   }
 
-  addSticker(emoji: string, time = this.time.value): Id {
+  addSticker(emoji: string, time = this.time.value, loop?: ClipLoop): Id {
     const p = this.project.value;
-    const clip = createStickerClip(p, p.tracks[0].id, time, emoji);
+    const clip = { ...createStickerClip(p, p.tracks[0].id, time, emoji), loop };
     this.apply('Add sticker', (proj) => cmd.insertClip(proj, clip, { trackId: proj.tracks[0].id, start: time }), [clip.id]);
     return clip.id;
   }
@@ -719,7 +751,7 @@ export class Editor {
     else if (sel.length) this.select(newIds);
   }
 
-  deleteSelection(ripple = false) {
+  deleteSelection(ripple = this.rippleMode.value) {
     const gap = this.selectedGap.value;
     if (gap) {
       this.apply('Delete gap', (p) => cmd.closeGap(p, gap.trackId, gap.start));
@@ -780,6 +812,253 @@ export class Editor {
       return r.project;
     });
     if (newId) this.select([newId]);
+  }
+
+  /** Words in an asset's sound: from the project if already worked out, otherwise from the model. */
+  private async transcriptFor(asset: Asset, model: string, language: string | null, onProgress: (p: AiProgress) => void): Promise<TranscriptWord[]> {
+    const saved = this.project.value.transcripts?.[asset.id];
+    if (saved && saved.model === model && saved.language === language) return saved.words;
+    const blob = await this.media.getBlob(asset.id);
+    if (!blob) return [];
+    const words = await this.ai.transcribe(blob, model, language, onProgress);
+    const project = this.project.value;
+    this.setProject({ ...project, transcripts: { ...project.transcripts, [asset.id]: { model, language, words } } });
+    return words;
+  }
+
+  /** Captions for the selected clip's speech, or all speech on the timeline. Returns whether any were added. */
+  async autoCaption(options: { model: string; language: string | null; style: string; wordByWord: boolean }): Promise<boolean> {
+    if (this.captionJob.value || this.matteJob.value) return false;
+    const plan = buildAudioPlan(this.project.value, 0);
+    const selected = new Set(this.selection.value);
+    const nodes = plan.some((n) => selected.has(n.clip.id)) ? plan.filter((n) => selected.has(n.clip.id)) : plan;
+    if (!nodes.length) {
+      this.toast('Add a clip with sound first');
+      return false;
+    }
+    const cues: CaptionCue[] = [];
+    try {
+      for (const node of nodes) {
+        this.captionJob.value = { stage: 'start', fraction: 0, clipName: node.clip.name };
+        const words = await this.transcriptFor(node.asset, options.model, options.language, (p) => {
+          this.captionJob.value = { stage: p.stage, fraction: p.fraction, clipName: node.clip.name };
+        });
+        const { clip, speed } = node;
+        const from = clip.sourceStart;
+        const to = from + clip.duration * speed;
+        const onTimeline = words
+          .filter((w) => w.start >= from && w.start < to)
+          .map((w) => ({ text: w.text, start: clip.start + (w.start - from) / speed, end: clip.start + (Math.min(w.end, to) - from) / speed }));
+        cues.push(...wordsToCues(onTimeline));
+      }
+    } catch (e) {
+      if (!(e instanceof AiCancelled) && !this.disposed) this.toast(`Could not create captions: ${(e as Error).message || e}`, 'error');
+      return false;
+    } finally {
+      this.captionJob.value = null;
+    }
+    if (!cues.length) {
+      this.toast('No speech was found');
+      return false;
+    }
+    cues.sort((a, b) => a.start - b.start);
+    const style = CAPTION_STYLES.find((s) => s.id === options.style)?.style;
+    let count = 0;
+    this.apply('Auto-captions', (p) => {
+      const r = cmd.addCaptions(p, cues, { style, wordByWord: options.wordByWord });
+      count = r.ids.length;
+      return r.project;
+    }, []);
+    this.toast(`Added ${count} caption${count === 1 ? '' : 's'}`);
+    return true;
+  }
+
+  cancelCaptions() {
+    this.ai.cancel();
+  }
+
+  /** Cut the subject out of a clip. The cut-out is worked out once per file, then reused. */
+  async removeBackground(clipId: Id) {
+    const clip = this.project.value.clips[clipId];
+    if (clip?.type !== 'media' || this.matteJob.value || this.captionJob.value) return;
+    const source = this.project.value.assets[clip.assetId];
+    if (!source || source.kind === 'audio') return;
+    const use = (matte: Id) => this.apply('Remove background', (p) => cmd.updateClip(p, clipId, { matte } as never));
+    const existing = Object.values(this.project.value.assets).find((a) => a.matteOf === source.id);
+    if (existing) {
+      use(existing.id);
+      return;
+    }
+    const blob = await this.media.getBlob(source.id);
+    if (!blob) return;
+    this.matteJob.value = { clipId, stage: 'download', fraction: 0 };
+    try {
+      const isVideo = source.kind === 'video';
+      const matte = await this.ai.matte(blob, isVideo, (p) => (this.matteJob.value = { clipId, stage: p.stage, fraction: p.fraction }));
+      if (!matte) throw new Error('This file has no picture the browser can read');
+      const stem = source.name.replace(/\.[^.]+$/, '');
+      const name = `${stem} (cut-out).${isVideo ? 'mp4' : 'png'}`;
+      const [asset] = await this.importFiles([new File([matte], name, { type: matte.type })]);
+      if (!asset) return;
+      this.apply('Remove background', (p) => cmd.updateClip(cmd.addAsset(p, { ...p.assets[asset.id], matteOf: source.id }), clipId, { matte: asset.id } as never));
+    } catch (e) {
+      if (!(e instanceof AiCancelled) && !this.disposed) this.toast(`Could not remove the background: ${(e as Error).message || e}`, 'error');
+    } finally {
+      this.matteJob.value = null;
+    }
+  }
+
+  cancelMatte() {
+    this.ai.cancel();
+  }
+
+  /** Whether a clip's file has been transcribed, so its filler words can be looked for. */
+  hasTranscript(clip: Clip) {
+    return clip.type === 'media' && !!this.project.value.transcripts?.[clip.assetId];
+  }
+
+  /** Propose the filler sounds in a clip for removal, using its transcript. Nothing changes until accepted. */
+  findFillers(clipId: Id) {
+    const clip = this.project.value.clips[clipId];
+    const words = clip?.type === 'media' ? this.project.value.transcripts?.[clip.assetId]?.words : undefined;
+    if (clip?.type !== 'media' || !words) {
+      this.toast('Create auto-captions for this clip first');
+      return;
+    }
+    const to = clip.sourceStart + clip.duration * clipSpeed(clip);
+    const ranges = fillerRanges(words).filter((r) => r.start >= clip.sourceStart && r.end <= to);
+    this.silenceProposal.value = { clipId, ranges };
+  }
+
+  private peaksFor(clip: Clip): Float32Array | null {
+    if (clip.type !== 'media') return null;
+    const peaks = this.previews.value[clip.assetId]?.peaks;
+    if (!peaks) this.toast('The waveform is still being prepared. Try again in a moment.');
+    return peaks ?? null;
+  }
+
+  /** Propose the pauses in a clip's sound. Nothing changes until `applySilenceRemoval`. */
+  findSilences(clipId: Id, threshold?: number) {
+    const clip = this.project.value.clips[clipId];
+    const peaks = clip && this.peaksFor(clip);
+    if (clip?.type !== 'media' || !peaks) return;
+    const speed = clipSpeed(clip);
+    const from = clip.sourceStart;
+    const to = from + clip.duration * speed;
+    const ranges = findQuietRanges(peaks, { rate: PEAKS_PER_SECOND, threshold })
+      .map((r) => ({ start: Math.max(from, r.start), end: Math.min(to, r.end) }))
+      .filter((r) => r.end - r.start >= 100);
+    this.silenceProposal.value = { clipId, ranges };
+  }
+
+  applySilenceRemoval() {
+    const proposal = this.silenceProposal.value;
+    if (!proposal) return;
+    let ids: Id[] = [];
+    this.apply('Remove pauses', (p) => {
+      const r = cmd.removeSourceRanges(p, proposal.clipId, proposal.ranges);
+      ids = r.ids;
+      return r.project;
+    });
+    this.silenceProposal.value = null;
+    if (ids.length) this.select(ids);
+  }
+
+  cancelSilenceProposal() {
+    this.silenceProposal.value = null;
+  }
+
+  /** Ranges (timeline ms) in which clips other than `clipId` have sound. */
+  private otherSoundRanges(clipId: Id): TimeRange[] {
+    const ranges: TimeRange[] = [];
+    for (const node of buildAudioPlan(this.project.value, 0)) {
+      if (node.clip.id === clipId) continue;
+      const peaks = this.previews.value[node.asset.id]?.peaks;
+      if (!peaks) continue;
+      const speed = node.speed;
+      for (const r of findActiveRanges(peaks, PEAKS_PER_SECOND)) {
+        const start = node.clip.start + (r.start - node.clip.sourceStart) / speed;
+        const end = node.clip.start + (r.end - node.clip.sourceStart) / speed;
+        if (end > node.timelineStart && start < node.timelineEnd) ranges.push({ start: Math.max(start, node.timelineStart), end: Math.min(end, node.timelineEnd) });
+      }
+    }
+    return ranges;
+  }
+
+  /** Turn a clip down wherever another clip has sound, with volume keyframes that stay editable. */
+  duckClip(clipId: Id, amount = 0.25) {
+    const clip = this.project.value.clips[clipId];
+    if (clip?.type !== 'media') return;
+    const local = this.otherSoundRanges(clipId).map((r) => ({ start: r.start - clip.start, end: r.end - clip.start }));
+    const frames = duckingKeyframes(local, clip.duration, clip.volume, clip.volume * amount);
+    if (!frames.length) {
+      this.toast('No other sound plays during this clip');
+      return;
+    }
+    this.apply('Lower under other sound', (p) => cmd.updateClip(p, clipId, { keyframes: { ...clip.keyframes, volume: frames } } as never));
+  }
+
+  /** Add a timeline marker on each beat of a clip. */
+  markBeats(clipId: Id) {
+    const clip = this.project.value.clips[clipId];
+    const peaks = clip && this.peaksFor(clip);
+    if (clip?.type !== 'media' || !peaks) return;
+    const beats = detectBeats(peaks, PEAKS_PER_SECOND);
+    if (!beats) {
+      this.toast('No steady beat found in this clip');
+      return;
+    }
+    const speed = clipSpeed(clip);
+    const times = beats.times.map((t) => clip.start + (t - clip.sourceStart) / speed).filter((t) => t >= clip.start && t < clipEnd(clip));
+    this.apply('Add beat markers', (p) => cmd.addMarkers(p, times, this.frameMs));
+    this.toast(`Added markers at about ${beats.bpm} BPM`);
+  }
+
+  /** Clean up a clip's sound. Makes the cleaned copy once, then reuses it. */
+  async reduceNoise(clipId: Id) {
+    const clip = this.project.value.clips[clipId];
+    if (clip?.type !== 'media' || this.denoising.value) return;
+    const source = this.project.value.assets[clip.assetId];
+    if (!source) return;
+    const existing = Object.values(this.project.value.assets).find((a) => a.denoiseOf === source.id);
+    const use = (assetId: Id) => {
+      let id: Id | null = null;
+      this.apply('Reduce noise', (p) => {
+        const r = cmd.useCleanAudio(p, clipId, assetId);
+        id = r.id;
+        return r.project;
+      });
+      if (id) this.select([id]);
+    };
+    if (existing) {
+      use(existing.id);
+      return;
+    }
+    const blob = await this.media.getBlob(source.id);
+    if (!blob) return;
+    this.denoising.value = { clipId, progress: 0 };
+    try {
+      const clean = await this.proxyJobs.run({ kind: 'denoise', blob }, (progress) => (this.denoising.value = { clipId, progress }));
+      if (!clean) throw new Error('This file has no sound the browser can read');
+      const stem = source.name.replace(/\.[^.]+$/, '');
+      const [asset] = await this.importFiles([new File([clean], `${stem} (clean).m4a`, { type: 'audio/mp4' })]);
+      if (!asset) return;
+      this.apply('Reduce noise', (p) => cmd.addAsset(p, { ...p.assets[asset.id], denoiseOf: source.id }));
+      use(asset.id);
+    } catch (e) {
+      if (!this.disposed) this.toast(`Could not reduce noise: ${(e as Error).message || e}`, 'error');
+    } finally {
+      this.denoising.value = null;
+    }
+  }
+
+  /** Back to a clip's original sound, for an audio clip using a cleaned copy. */
+  restoreNoise(clipId: Id) {
+    const clip = this.project.value.clips[clipId];
+    const original = clip?.type === 'media' ? this.project.value.assets[clip.assetId]?.denoiseOf : undefined;
+    if (original && this.project.value.assets[original]?.kind === 'audio') {
+      this.apply('Restore sound', (p) => cmd.updateClip(p, clipId, { assetId: original } as never));
+    } else this.toast('Undo, or delete this clip and turn the video back up, to use the original sound');
   }
 
   /** Set a volume or filter value at the playhead (keys it if animated). */
@@ -1023,6 +1302,7 @@ export class Editor {
   async dispose() {
     this.pause();
     if (this.idleTimer) clearInterval(this.idleTimer);
+    this.ai.cancel();
     this.previewJobs.dispose();
     this.proxyJobs.dispose();
     await this.save();

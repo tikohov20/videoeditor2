@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { RotateCcw } from '@lucide/vue';
+import { Crop as CropIcon, RotateCcw } from '@lucide/vue';
 import NumberField from '../../components/NumberField.vue';
 import { useEditor } from '../context';
 import type { Crop, MediaClip } from '../../../core/types';
@@ -22,6 +22,9 @@ const SIDES: { key: keyof Crop; label: string }[] = [
       <span class="section-title">Crop</span>
       <button class="icon-btn sm" title="Remove crop" data-testid="crop-reset" :disabled="!clip.crop" @click="editor.setCrop(clip.id, undefined)"><RotateCcw :size="13" /></button>
     </div>
+    <button class="btn drag" :class="{ active: editor.cropping.value === clip.id }" data-testid="crop-mode" @click="editor.cropping.value = editor.cropping.value === clip.id ? null : clip.id">
+      <CropIcon :size="14" /> {{ editor.cropping.value === clip.id ? 'Finish cropping' : 'Crop on the preview' }}
+    </button>
     <div class="grid">
       <NumberField
         v-for="s in SIDES"
@@ -46,6 +49,13 @@ const SIDES: { key: keyof Crop; label: string }[] = [
   display: flex;
   align-items: center;
   justify-content: space-between;
+}
+.drag {
+  justify-content: center;
+}
+.drag.active {
+  color: var(--accent);
+  border-color: var(--accent);
 }
 .grid {
   display: grid;

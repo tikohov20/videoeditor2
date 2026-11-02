@@ -5,6 +5,8 @@ export interface CaptionCue {
   start: TimeMs;
   end: TimeMs;
   text: string;
+  /** Word timing, when known. */
+  words?: readonly { start: TimeMs }[];
 }
 
 const TIMING = /((?:\d+:)?\d{1,2}:\d{2}[.,]\d{1,3})\s*-->\s*((?:\d+:)?\d{1,2}:\d{2}[.,]\d{1,3})/;

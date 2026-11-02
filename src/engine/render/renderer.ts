@@ -158,8 +158,21 @@ function drawLayer(index: number, width: number, height: number, node: SceneNode
   const { canvas, ctx } = layerAt(index, width, height);
   ctx.imageSmoothingQuality = 'high';
   drawNode(ctx, node, scale, frameFor);
-  const mask = (node.clip as VisualClipBase).mask;
+  const mask = node.mask ?? (node.clip as VisualClipBase).mask;
   if (mask) applyMask(ctx, node, mask, width, height);
+  return canvas;
+}
+
+const MATTE_LAYERS = 3;
+
+/** The cut-out drawn exactly where the clip is, on black: the same transform, crop and flip. */
+function drawMatte(index: number, width: number, height: number, node: SceneNode, scale: number, frameFor: FrameFor): OffscreenCanvas | undefined {
+  const matte = node.matte;
+  if (!matte) return undefined;
+  const { canvas, ctx } = layerAt(MATTE_LAYERS + index, width, height);
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, width, height);
+  drawNode(ctx, { ...node, transform: { ...node.transform, opacity: 1 } }, scale, () => frameFor(matte));
   return canvas;
 }
 
@@ -206,7 +219,7 @@ export function renderScene(ctx: Ctx2D, settings: ProjectSettings, nodes: readon
     }
 
     const partner = node.blend?.side === 'from' && nodes[i + 1]?.blend?.side === 'to' ? nodes[i + 1] : null;
-    const filtered = !isNeutralFilter(filterOf(node));
+    const filtered = !isNeutralFilter(filterOf(node)) || !!node.matte || !!partner?.matte;
     const compositor = partner || filtered ? getCompositor() : null;
     if (partner) i++;
 
@@ -216,8 +229,8 @@ export function renderScene(ctx: Ctx2D, settings: ProjectSettings, nodes: readon
       place(drawLayer(0, width, height, node, scale, frameFor), 1 - p, clip.blendMode);
       place(drawLayer(1, width, height, partner, scale, frameFor), p, clip.blendMode);
     } else if (compositor) {
-      const from = { source: drawLayer(0, width, height, node, scale, frameFor), filter: filterOf(node) };
-      const to = partner ? { source: drawLayer(1, width, height, partner, scale, frameFor), filter: filterOf(partner) } : undefined;
+      const from = { source: drawLayer(0, width, height, node, scale, frameFor), filter: filterOf(node), matte: drawMatte(0, width, height, node, scale, frameFor) };
+      const to = partner ? { source: drawLayer(1, width, height, partner, scale, frameFor), filter: filterOf(partner), matte: drawMatte(1, width, height, partner, scale, frameFor) } : undefined;
       place(compositor.render(width, height, scale, from, to, partner ? node.blend : undefined), 1, clip.blendMode);
     } else if (clip.mask) {
       place(drawLayer(0, width, height, node, scale, frameFor), 1, clip.blendMode);

@@ -7,6 +7,7 @@ import { repository } from '../repository';
 import { navigate } from '../router';
 import { setPendingImport } from '../pendingImport';
 import { createProject, RESOLUTION_PRESETS } from '../../core/project';
+import { TEMPLATES, projectFromTemplate, type Template } from '../../core/templates';
 import { formatDuration } from '../../core/timeline';
 import { derivedKeys, storageEstimate, type ProjectSummary } from '../../storage/projectRepository';
 import { BACKUP_EXTENSION, createBackup, restoreBackup } from '../../storage/backup';
@@ -43,6 +44,13 @@ async function refresh() {
   } finally {
     loading.value = false;
   }
+}
+
+async function createFromTemplate(t: Template) {
+  const p = projectFromTemplate(t, newName.value.trim() || t.name);
+  await repository.saveProject(p);
+  showNew.value = false;
+  navigate({ name: 'editor', projectId: p.id });
 }
 
 async function create(files?: File[]) {
@@ -262,6 +270,13 @@ onBeforeUnmount(() => {
             <span class="muted small">{{ pr.width }}×{{ pr.height }}</span>
           </button>
         </div>
+        <span class="section-title">Or start from a template</span>
+        <div class="templates">
+          <button v-for="t in TEMPLATES" :key="t.id" type="button" class="template" :title="t.description" :data-testid="`template-${t.id}`" @click="createFromTemplate(t)">
+            <b>{{ t.name }}</b>
+            <span class="muted small">{{ t.description }}</span>
+          </button>
+        </div>
       </form>
       <template #footer>
         <button class="btn" @click="showNew = false">Cancel</button>
@@ -282,6 +297,25 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.templates {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+.template {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg-0);
+  color: var(--text-0);
+  text-align: left;
+}
+.template:hover {
+  border-color: var(--accent);
+}
 .home {
   height: 100%;
   display: flex;

@@ -67,10 +67,11 @@ export async function restoreBackup(repo: ProjectRepository, file: Blob): Promis
     assets: Object.fromEntries(
       Object.values(source.assets).map((a) => {
         const id = ids.get(a.id)!;
-        return [id, { ...a, id, reverseOf: a.reverseOf && ids.get(a.reverseOf) }];
+        return [id, { ...a, id, reverseOf: a.reverseOf && ids.get(a.reverseOf), denoiseOf: a.denoiseOf && ids.get(a.denoiseOf), matteOf: a.matteOf && ids.get(a.matteOf) }];
       }),
     ),
-    clips: Object.fromEntries(Object.values(source.clips).map((c) => [c.id, c.type === 'media' ? { ...c, assetId: ids.get(c.assetId) ?? c.assetId } : c])),
+    clips: Object.fromEntries(Object.values(source.clips).map((c) => [c.id, c.type === 'media' ? { ...c, assetId: ids.get(c.assetId) ?? c.assetId, matte: c.matte && ids.get(c.matte) } : c])),
+    transcripts: source.transcripts && Object.fromEntries(Object.entries(source.transcripts).map(([id, t]) => [ids.get(id) ?? id, t])),
   };
   await repo.saveProject(project);
   let at = headerStart + headerLength;

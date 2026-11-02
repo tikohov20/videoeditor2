@@ -2,13 +2,15 @@
 import { computed, ref } from 'vue';
 import Modal from '../components/Modal.vue';
 import { dragExited } from './pointerDrag';
-import { AudioLines, Blend, Film, Image as ImageIcon, Loader2, Plus, Square, Trash2, Type, Upload, AlertTriangle, Wand2, Subtitles, SlidersHorizontal } from '@lucide/vue';
+import { AudioLines, Blend, Film, Image as ImageIcon, Loader2, Plus, Square, Trash2, Type, Upload, AlertTriangle, Wand2, Subtitles, SlidersHorizontal, Sparkles } from '@lucide/vue';
 import { ASSET_DRAG_TYPE, TRANSITION_DRAG_TYPE, useEditor } from './context';
 import { ACCEPTED_FILE_TYPES } from '../../engine/media/importer';
 import { formatDuration } from '../../core/timeline';
 import { FILTER_PRESETS, SHAPE_PRESETS, TRANSITION_TYPES, sameFilter } from '../../core/project';
+import { LOOP_TYPES } from '../../core/animations';
 import ShapeIcon from './ShapeIcon.vue';
 import EffectThumb from './EffectThumb.vue';
+import AutoCaptionDialog from './AutoCaptionDialog.vue';
 import type { Asset } from '../../core/types';
 
 const editor = useEditor();
@@ -21,7 +23,7 @@ const selectedFilter = computed(() => {
 const dragging = ref(false);
 const fileInput = ref<HTMLInputElement | null>(null);
 
-const assets = computed(() => Object.values(editor.project.value.assets).sort((a, b) => b.createdAt - a.createdAt));
+const assets = computed(() => Object.values(editor.project.value.assets).filter((a) => !a.matteOf).sort((a, b) => b.createdAt - a.createdAt));
 const usage = computed(() => {
   const counts: Record<string, number> = {};
   for (const c of Object.values(editor.project.value.clips)) if (c.type === 'media') counts[c.assetId] = (counts[c.assetId] ?? 0) + 1;
@@ -42,6 +44,7 @@ function onDragStart(e: DragEvent, a: Asset) {
   editor.draggedAsset.value = a.id;
 }
 /** Removing media also removes its clips, so ask first when it is in use. */
+const showCaptions = ref(false);
 const confirmRemove = ref<Asset | null>(null);
 function requestRemove(a: Asset) {
   if (usage.value[a.id]) confirmRemove.value = a;
@@ -74,6 +77,19 @@ const TEXT_PRESETS = [
 const COLORS = ['#000000', '#ffffff', '#1e293b', '#4f8cff', '#f05252', '#3ccf91', '#f5a524', '#a855f7'];
 
 const STICKERS = ['😀', '😂', '😍', '😎', '🤔', '😱', '👍', '👎', '👉', '👏', '🙌', '🔥', '⭐', '❤️', '💯', '🎉', '✅', '❌', '⚠️', '❓', '💡', '⚡', '📌', '🎵'];
+
+const loopOf = (id: string) => {
+  const l = LOOP_TYPES.find((x) => x.id === id)!;
+  return { type: l.id, period: l.period };
+};
+const ANIMATED_STICKERS = [
+  { emoji: '❤️', loop: loopOf('pulse') },
+  { emoji: '👋', loop: loopOf('wiggle') },
+  { emoji: '☁️', loop: loopOf('float') },
+  { emoji: '😱', loop: loopOf('shake') },
+  { emoji: '⭐', loop: loopOf('spin') },
+  { emoji: '⚠️', loop: loopOf('blink') },
+];
 
 function addTextPreset(p: (typeof TEXT_PRESETS)[number]) {
   editor.addText(p.text, editor.time.value, p.style);
@@ -150,6 +166,8 @@ const errors = computed(() => {
         <Subtitles :size="15" /> Import captions
         <input type="file" accept=".srt,.vtt,text/vtt" hidden data-testid="caption-input" @change="onCaptionFile" />
       </label>
+      <button class="btn import" data-testid="auto-captions" title="Turn speech on the timeline into captions" @click="showCaptions = true"><Sparkles :size="15" /> Auto-captions</button>
+      <AutoCaptionDialog v-if="showCaptions" @close="showCaptions = false" />
       <p class="hint muted">Click to add at the playhead</p>
       <div class="presets">
         <button v-for="p in TEXT_PRESETS" :key="p.label" class="text-preset" :data-testid="`text-${p.label}`" @click="addTextPreset(p)">
@@ -198,6 +216,10 @@ const errors = computed(() => {
       <h3 class="group">Stickers</h3>
       <div class="elements">
         <button v-for="e in STICKERS" :key="e" class="element sticker" :aria-label="`Sticker ${e}`" :data-testid="`sticker-${e}`" @click="editor.addSticker(e)">{{ e }}</button>
+      </div>
+      <h3 class="group">Animated stickers</h3>
+      <div class="elements">
+        <button v-for="s in ANIMATED_STICKERS" :key="s.emoji + s.loop.type" class="element sticker" :class="`moves-${s.loop.type}`" :title="`${s.emoji} ${s.loop.type}`" :data-testid="`animated-${s.loop.type}`" @click="editor.addSticker(s.emoji, editor.time.value, s.loop)">{{ s.emoji }}</button>
       </div>
       <h3 class="group">Color backgrounds</h3>
       <div class="colors">
@@ -431,6 +453,11 @@ const errors = computed(() => {
 }
 .asset:hover .actions {
   opacity: 1;
+}
+@media (pointer: coarse) {
+  .actions {
+    opacity: 1;
+  }
 }
 .actions .icon-btn {
   background: rgba(0, 0, 0, 0.65);

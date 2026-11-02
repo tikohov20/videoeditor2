@@ -1,5 +1,5 @@
 /** Entrance and exit animations: extra motion on top of a clip's transform, computed per frame. */
-import type { AnimationType, ClipAnimation, ProjectSettings, TimeMs, Transform, VisualClipBase } from './types';
+import type { AnimationType, ClipAnimation, ClipLoop, LoopType, ProjectSettings, TimeMs, Transform, VisualClipBase } from './types';
 
 export const DEFAULT_ANIMATION_DURATION: TimeMs = 500;
 
@@ -16,6 +16,15 @@ export const ANIMATION_TYPES: readonly { id: AnimationType; label: string; textO
   { id: 'bounce', label: 'Bounce' },
   { id: 'typewriter', label: 'Typewriter', textOnly: true },
   { id: 'words', label: 'Word by word', textOnly: true },
+];
+
+export const LOOP_TYPES: readonly { id: LoopType; label: string; period: TimeMs }[] = [
+  { id: 'pulse', label: 'Pulse', period: 900 },
+  { id: 'wiggle', label: 'Wiggle', period: 700 },
+  { id: 'float', label: 'Float', period: 1800 },
+  { id: 'shake', label: 'Shake', period: 800 },
+  { id: 'spin', label: 'Spin', period: 2000 },
+  { id: 'blink', label: 'Blink', period: 800 },
 ];
 
 /** How much of a text clip shows: its first `amount` (0..1) of characters or of words. */
@@ -66,6 +75,29 @@ function apply(t: Transform, type: AnimationType, p: number, settings: ProjectSe
   }
 }
 
+/** Repeating motion, at `local` ms into the clip. Every type starts from the clip at rest. */
+function applyLoop(t: Transform, loop: ClipLoop, local: TimeMs): Transform {
+  const phase = (local / loop.period) % 1;
+  const wave = Math.sin(phase * Math.PI * 2);
+  const size = Math.max(t.width, t.height) * t.scale;
+  switch (loop.type) {
+    case 'pulse':
+      return { ...t, scale: t.scale * (1 + 0.1 * (1 - Math.cos(phase * Math.PI * 2)) * 0.5) };
+    case 'wiggle':
+      return { ...t, rotation: t.rotation + wave * 12 };
+    case 'float':
+      return { ...t, y: t.y + wave * size * 0.06 };
+    case 'shake':
+      return { ...t, x: t.x + Math.sin(phase * Math.PI * 8) * size * 0.02 };
+    case 'spin':
+      return { ...t, rotation: t.rotation + phase * 360 };
+    case 'blink':
+      return { ...t, opacity: t.opacity * (phase < 0.75 ? 1 : 0.15) };
+    default:
+      return t;
+  }
+}
+
 const progress = (elapsed: TimeMs, a: ClipAnimation) => Math.max(0, Math.min(1, elapsed / a.duration));
 
 /** The clip's transform with its animations applied, at `local` ms after its start. */
@@ -77,11 +109,15 @@ export function animate(clip: VisualClipBase, base: Transform, local: TimeMs, se
     const p = progress(elapsed, a);
     if (p >= 1) return;
     if (a.type === 'typewriter' || a.type === 'words') {
-      const amount = Math.min(p, reveal?.amount ?? 1);
+      // Captions know when each word is spoken; otherwise words appear evenly.
+      const starts = a.type === 'words' && a === clip.animIn ? (clip as VisualClipBase & { wordStarts?: TimeMs[] }).wordStarts : undefined;
+      const spoken = starts?.length ? (starts.filter((s) => s <= elapsed).length + 1e-6) / starts.length : p;
+      const amount = Math.min(spoken, reveal?.amount ?? 1);
       reveal = { mode: a.type === 'words' ? 'words' : 'chars', amount };
     } else transform = apply(transform, a.type, p, settings);
   };
   step(clip.animIn, local);
   step(clip.animOut, clip.duration - local);
+  if (clip.loop && clip.loop.period > 0) transform = applyLoop(transform, clip.loop, local);
   return { transform, reveal };
 }

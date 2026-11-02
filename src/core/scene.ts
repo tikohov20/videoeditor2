@@ -2,8 +2,8 @@
  * Scene building: project + time -> ordered list of render nodes. Pure, no DOM.
  * The renderer (engine/render) draws these nodes; the exporter uses the exact same path.
  */
-import type { Asset, Clip, ClipFilter, Id, Project, TimeMs, Transform, TransitionType, VisualClipBase } from './types';
-import { clipVolumeAt, resolveFilter, resolveTransform } from './keyframes';
+import type { Asset, Clip, ClipFilter, ClipMask, Id, Project, TimeMs, Transform, TransitionType, VisualClipBase } from './types';
+import { clipVolumeAt, resolveFilter, resolveMask, resolveTransform } from './keyframes';
 import { animate, type TextReveal } from './animations';
 import { clipEnd, clipSpeed, fadeFactor, transitionSpan } from './project';
 
@@ -19,6 +19,10 @@ export interface SceneNode {
   blend?: { side: 'from' | 'to'; type: TransitionType; progress: number };
   /** Transform before entrance/exit animations and fades: what editing should start from. */
   base?: Transform;
+  /** The cut-out's picture for this moment, when the background is removed. */
+  matte?: SceneNode;
+  /** Mask at this moment, with animated values applied. */
+  mask?: ClipMask;
   /** Filter at this moment, with animated values applied. */
   filter?: ClipFilter;
   /** Text clips: how much of the text shows. */
@@ -81,6 +85,10 @@ export function buildScene(project: Project, time: TimeMs, includeInvisible = fa
   return nodes;
 }
 
+/** Media key of a clip's cut-out. */
+export const matteKey = (clipId: Id) => `${clipId}:matte`;
+export const clipIdOfMatte = (key: Id) => (key.endsWith(':matte') ? key.slice(0, -6) : key);
+
 /** `time` may lie just outside the clip, where a transition shows its next or previous frames. */
 function nodeFor(project: Project, clip: Clip, time: TimeMs): SceneNode | null {
   const asset = clip.type === 'media' ? project.assets[clip.assetId] : undefined;
@@ -90,7 +98,11 @@ function nodeFor(project: Project, clip: Clip, time: TimeMs): SceneNode | null {
   const fade = fadeFactor(clip, local);
   const animated = animate(clip, base, local, project.settings);
   const transform = fade < 1 ? { ...animated.transform, opacity: animated.transform.opacity * fade } : animated.transform;
-  return { clip, asset, base, transform, reveal: animated.reveal, filter: resolveFilter(clip, time), sourceTime: sourceTimeFor(clip, asset, time) };
+  const node: SceneNode = { clip, asset, base, transform, reveal: animated.reveal, filter: resolveFilter(clip, time), mask: resolveMask(clip, time), sourceTime: sourceTimeFor(clip, asset, time) };
+  const matteAsset = clip.type === 'media' && clip.matte ? project.assets[clip.matte] : undefined;
+  // A decoder of its own, under a separate key: it runs alongside the clip's.
+  if (matteAsset) node.matte = { clip: { ...clip, id: matteKey(clip.id) }, asset: matteAsset, transform, sourceTime: node.sourceTime };
+  return node;
 }
 
 export interface AudioNode {

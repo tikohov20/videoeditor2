@@ -1,6 +1,9 @@
 <script setup lang="ts">
+import { computed } from 'vue';
 import NumberField from '../../components/NumberField.vue';
+import KeyframeButton from './KeyframeButton.vue';
 import { useEditor } from '../context';
+import { resolveMask } from '../../../core/keyframes';
 import { BLEND_MODES } from '../../../core/project';
 import type { BlendMode, ClipMask, ShapeKind, VisualClipBase } from '../../../core/types';
 
@@ -16,6 +19,7 @@ const SHAPES: { id: ShapeKind; label: string }[] = [
   { id: 'hexagon', label: 'Hexagon' },
   { id: 'diamond', label: 'Diamond' },
 ];
+const mask = computed(() => resolveMask(props.clip, editor.slowTime.value));
 const NEW_MASK: ClipMask = { shape: 'circle', x: 0.5, y: 0.5, width: 0.7, height: 0.7, feather: 0 };
 
 function setShape(shape: string) {
@@ -43,11 +47,9 @@ const ROWS = [number('x', 'X', 100, '%', 0, 1), number('y', 'Y', 100, '%', 0, 1)
       <option v-for="s in SHAPES" :key="s.id" :value="s.id">{{ s.label }}</option>
     </select>
     <template v-if="clip.mask">
-      <div class="grid">
+      <div v-for="r in ROWS" :key="r.key" class="row">
         <NumberField
-          v-for="r in ROWS"
-          :key="r.key"
-          :model-value="clip.mask[r.key]"
+          :model-value="mask?.[r.key] ?? 0"
           :label="r.label"
           :factor="r.factor"
           :suffix="r.suffix"
@@ -56,8 +58,9 @@ const ROWS = [number('x', 'X', 100, '%', 0, 1), number('y', 'Y', 100, '%', 0, 1)
           :data-testid="`mask-${r.key}`"
           @scrubstart="editor.begin('Mask')"
           @scrubend="editor.commit()"
-          @update:model-value="(v: number) => set({ [r.key]: v })"
+          @update:model-value="(v: number) => editor.setAnimated(clip.id, `mask.${r.key}`, v, 'Mask')"
         />
+        <KeyframeButton :clip="clip" :prop="`mask.${r.key}`" />
       </div>
       <label class="insp-inline"><input type="checkbox" :checked="!!clip.mask.invert" data-testid="mask-invert" @change="set({ invert: ($event.target as HTMLInputElement).checked })" /> Invert</label>
     </template>
@@ -65,9 +68,10 @@ const ROWS = [number('x', 'X', 100, '%', 0, 1), number('y', 'Y', 100, '%', 0, 1)
 </template>
 
 <style scoped>
-.grid {
+.row {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 6px;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 4px;
 }
 </style>

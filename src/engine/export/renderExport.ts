@@ -22,7 +22,7 @@ import {
   type VideoCodec,
 } from 'mediabunny';
 import type { Id, Project, TimeMs } from '../../core/types';
-import { buildScene, type SceneNode } from '../../core/scene';
+import { buildScene, clipIdOfMatte, type SceneNode } from '../../core/scene';
 import { clipEnd, transitionSpan } from '../../core/project';
 import { renderScene } from '../render/renderer';
 import { GifEncoder } from './gifEncoder';
@@ -95,7 +95,7 @@ function frameRenderer(job: RenderJob, ctx: Ctx) {
   };
   const closeFinished = (t: TimeMs) => {
     for (const [id, p] of perClip) {
-      const clip = project.clips[id];
+      const clip = project.clips[clipIdOfMatte(id)];
       // A transition keeps showing the clip for up to half its length after the clip ends.
       const span = transitionSpan(project, clip);
       if ((span?.end ?? clipEnd(clip)) > t) continue;
@@ -110,7 +110,7 @@ function frameRenderer(job: RenderJob, ctx: Ctx) {
       const nodes = buildScene(project, t);
       const frames = new Map<SceneNode, CanvasImageSource | null>();
       await Promise.all(
-        nodes.map(async (n) => {
+        nodes.flatMap((n) => (n.matte ? [n, n.matte] : [n])).map(async (n) => {
           if (!n.asset) return;
           const src = await sourceFor(n);
           if (!src) return frames.set(n, null);

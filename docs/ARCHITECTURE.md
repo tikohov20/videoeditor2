@@ -207,7 +207,29 @@ just values (`FILTER_PRESETS`), and new adjustments go in `ClipFilter`, the `COL
   downstream sees an ordinary file.
 - **Backups** (`storage/backup.ts`) are a plain file: header JSON, then the media blobs.
 
-## 6d. Speed (`engine/audio/`)
+## 6d. Models (`engine/ai/`)
+
+`ai.worker.ts` runs models with transformers.js, one job at a time through `AiJobs`; stopping a job terminates
+its worker. Models download on first use and stay in the browser's cache. Results are kept so they run once:
+transcripts in `Project.transcripts`, per asset, and cut-outs as assets linked by `Asset.matteOf`.
+
+A cut-out is a black-and-white image or 15 fps video of where the subject is. `SceneNode.matte` gives it a
+decoder of its own under a separate key (`matteKey`). `renderScene` draws it with the clip's transform onto
+black and the `COLOR` shader multiplies alpha by its brightness, so transforms, crop and flip all line up.
+
+Tests that download models are in `e2e/models.spec.ts` and only run with `E2E_MODELS=1`.
+
+## 6e. Audio tools and background export
+
+`core/audioAnalysis.ts` works from the waveform peaks made at import: pauses, active ranges, beats. Pauses and
+filler words are proposals (`Editor.silenceProposal`), drawn on the timeline and applied by
+`removeSourceRanges` as one undo step. Ducking only writes volume keyframes, so the result stays editable.
+Noise reduction (`engine/audio/denoise.ts`) bakes a cleaned file like Reverse does.
+
+`ui/exportJob.ts` owns the running export, outside any screen, from a copy of the project and with media read
+from storage. It survives navigating away from the editor.
+
+## 6f. Speed (`engine/audio/`)
 
 `MediaClip.speed` is source seconds per timeline second. Everything converting between the two goes
 through `clipSpeed` (`sourceTimeFor`, `buildAudioPlan`, split, trim, `maxClipDuration`, the filmstrip

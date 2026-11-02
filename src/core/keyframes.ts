@@ -1,5 +1,5 @@
-import type { AnimatableProp, ClipFilter, Easing, Keyframe, KeyframeMap, KeyframeProp, MediaClip, TimeMs, Transform, VisualClipBase } from './types';
-import { FILTER_PROPS } from './types';
+import type { AnimatableProp, ClipFilter, ClipMask, Easing, Keyframe, KeyframeMap, KeyframeProp, MediaClip, TimeMs, Transform, VisualClipBase } from './types';
+import { FILTER_PROPS, MASK_PROPS } from './types';
 import { ANIMATABLE_PROPS } from './types';
 
 export const EASINGS: Record<Easing, (t: number) => number> = {
@@ -67,6 +67,17 @@ export function resolveFilter(clip: VisualClipBase, time: TimeMs): ClipFilter | 
   let out = clip.filter;
   for (const prop of FILTER_PROPS) {
     const frames = clip.keyframes[`filter.${prop}`];
+    if (frames?.length) out = { ...out, [prop]: evaluateKeyframes(frames, time - clip.start) };
+  }
+  return out;
+}
+
+/** The clip's mask at `time`, with animated values applied. */
+export function resolveMask(clip: VisualClipBase, time: TimeMs): ClipMask | undefined {
+  let out = clip.mask;
+  if (!out) return out;
+  for (const prop of MASK_PROPS) {
+    const frames = clip.keyframes[`mask.${prop}`];
     if (frames?.length) out = { ...out, [prop]: evaluateKeyframes(frames, time - clip.start) };
   }
   return out;

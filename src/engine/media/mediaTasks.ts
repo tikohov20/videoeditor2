@@ -23,6 +23,7 @@ import {
 } from 'mediabunny';
 import type { Asset } from '../../core/types';
 import { generateFilmstrip, generatePeaks, type Filmstrip } from './importer';
+import { denoise } from '../audio/denoise';
 
 /** Videos with a longer side than this get a preview copy of this size. */
 export const PROXY_MAX_SIDE = 1280;
@@ -30,7 +31,7 @@ const PROXY_FPS = 30;
 
 export const needsProxy = (asset: Asset) => asset.kind === 'video' && Math.max(asset.width ?? 0, asset.height ?? 0) > PROXY_MAX_SIDE;
 
-export type MediaTask = { kind: 'filmstrip'; blob: Blob; durationMs: number } | { kind: 'peaks'; blob: Blob } | { kind: 'proxy'; blob: Blob } | { kind: 'reverse'; blob: Blob };
+export type MediaTask = { kind: 'filmstrip'; blob: Blob; durationMs: number } | { kind: 'peaks'; blob: Blob } | { kind: 'proxy'; blob: Blob } | { kind: 'reverse'; blob: Blob } | { kind: 'denoise'; blob: Blob };
 export type MediaTaskResult = Filmstrip | Float32Array | Blob | null;
 
 const even = (n: number) => Math.max(2, Math.round(n / 2) * 2);
@@ -154,7 +155,63 @@ async function addReversedSound(sound: { sink: AudioSampleSink; source: AudioSam
   sample.close();
 }
 
+/** A copy of a file's sound with noise reduced, starting at the same moment as the original's sound. */
+async function createDenoised(blob: Blob, onProgress: (fraction: number) => void): Promise<Blob | null> {
+  const input = new Input({ source: new BlobSource(blob), formats: ALL_FORMATS });
+  try {
+    const track = await input.getPrimaryAudioTrack();
+    if (!track || !(await track.canDecode())) return null;
+    const parts: Float32Array[][] = [];
+    let rate = track.sampleRate;
+    for await (const sample of new AudioSampleSink(track).samples()) {
+      rate = sample.sampleRate;
+      const channels = Array.from({ length: sample.numberOfChannels }, (_, c) => {
+        const data = new Float32Array(sample.numberOfFrames);
+        sample.copyTo(data, { planeIndex: c, format: 'f32-planar' });
+        return data;
+      });
+      parts.push(channels);
+      sample.close();
+    }
+    if (!parts.length) return null;
+    const count = parts[0].length;
+    const length = parts.reduce((sum, p) => sum + p[0].length, 0);
+    const channels = Array.from({ length: count }, (_, c) => {
+      const all = new Float32Array(length);
+      let at = 0;
+      for (const p of parts) {
+        all.set(p[c], at);
+        at += p[c].length;
+      }
+      return all;
+    });
+    const clean = denoise(channels, (f) => onProgress(f * 0.9));
+
+    const codec = await getFirstEncodableAudioCodec(['aac', 'opus'], { numberOfChannels: count, sampleRate: rate });
+    if (!codec) return null;
+    const output = new Output({ format: new Mp4OutputFormat({ fastStart: 'in-memory' }), target: new BufferTarget() });
+    const source = new AudioSampleSource({ codec, bitrate: QUALITY_HIGH });
+    output.addAudioTrack(source);
+    await output.start();
+    const chunk = rate;
+    for (let at = 0; at < length; at += chunk) {
+      const size = Math.min(chunk, length - at);
+      const data = new Float32Array(size * count);
+      clean.forEach((c, n) => data.set(c.subarray(at, at + size), n * size));
+      const sample = new AudioSample({ data, format: 'f32-planar', numberOfChannels: count, sampleRate: rate, timestamp: at / rate });
+      await source.add(sample);
+      sample.close();
+    }
+    source.close();
+    await output.finalize();
+    return new Blob([output.target.buffer!], { type: 'audio/mp4' });
+  } finally {
+    input.dispose();
+  }
+}
+
 export function runMediaTask(task: MediaTask, onProgress: (fraction: number) => void): Promise<MediaTaskResult> {
+  if (task.kind === 'denoise') return createDenoised(task.blob, onProgress);
   if (task.kind === 'reverse') return createReversed(task.blob, onProgress);
   if (task.kind === 'filmstrip') return generateFilmstrip(task.blob, task.durationMs);
   if (task.kind === 'peaks') return generatePeaks(task.blob);
