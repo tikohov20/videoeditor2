@@ -73,6 +73,17 @@ e2e/           Playwright end-to-end tests and small media fixtures.
 docs/          Architecture, extension guide, testing guide, roadmap.
 ```
 
+## Deploying
+
+The build is static files, and is set up for [Cloudflare Pages](https://pages.cloudflare.com), which also works
+with a private repository. Connect the repository under **Workers & Pages**, with:
+
+- Build command: `npm run build`
+- Output directory: `dist`
+
+`public/_headers` sets the headers that let models use several CPU threads. Auto-captions and background removal
+fetch their runtime from jsDelivr and their models from Hugging Face, on first use only.
+
 ## Documentation
 
 - [Architecture](docs/ARCHITECTURE.md) — how the pieces fit together and why.

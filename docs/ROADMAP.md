@@ -21,7 +21,7 @@
 - **Filler words** depend on the transcript, and Whisper tends to leave "um" and "uh" out of it, so many will
   not be found. Removing pauses does not have this limit.
 - **Background removal** uses a 26 MB portrait model on the CPU, because it gave badly wrong masks on WebGPU.
-  It suits people, and video is slow: about 20 seconds of work per second of footage on the Mac it was measured on. The cut-out is
+  It suits people, and video is slow: about 8 seconds of work per second of footage on the Mac it was measured on, or 20 without cross-origin isolation (Safari, for example). The cut-out is
   512 px and 15 fps, so fast movement can lag at the edges.
 - **Noise reduction** is spectral gating, not a model: good on steady hiss, hum or fans, not on traffic or voices.
 - **Beat detection** finds a steady pulse from waveform peaks at 50 per second, so it suits music with clear
@@ -30,8 +30,7 @@
 
 ## Next steps
 
-1. **Faster models:** multi-threaded CPU inference needs cross-origin isolation (COOP and COEP headers on the
-   host). WebGPU for background removal needs the wrong-mask problem found and fixed first.
+1. **Faster models:** WebGPU for background removal needs the wrong-mask problem found and fixed first.
 2. **Better captions:** split and merge captions on the timeline, a transcript view to edit from, and more
    styles, including highlighting the current word.
 3. **Better noise reduction:** an RNNoise-style model for speech over non-steady noise.

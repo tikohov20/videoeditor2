@@ -217,6 +217,10 @@ A cut-out is a black-and-white image or 15 fps video of where the subject is. `S
 decoder of its own under a separate key (`matteKey`). `renderScene` draws it with the clip's transform onto
 black and the `COLOR` shader multiplies alpha by its brightness, so transforms, crop and flip all line up.
 
+The runtime's 25.6 MiB `.wasm` loads from jsDelivr, pinned to the installed version, because it is too big for
+Cloudflare Pages; a Vite plugin keeps it out of the build and fails the build if any file exceeds 25 MiB.
+`public/_headers` turns on cross-origin isolation, which gives the CPU models several threads.
+
 Tests that download models are in `e2e/models.spec.ts` and only run with `E2E_MODELS=1`.
 
 ## 6e. Audio tools and background export

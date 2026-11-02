@@ -1,0 +1,4 @@
+# Read by Cloudflare Pages. Cross-origin isolation lets models use several CPU threads.
+/*
+  Cross-Origin-Opener-Policy: same-origin
+  Cross-Origin-Embedder-Policy: credentialless

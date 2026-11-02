@@ -4,7 +4,7 @@
  * The user's media never leaves the device.
  */
 import { ALL_FORMATS, AudioSampleSink, BlobSource, BufferTarget, CanvasSink, CanvasSource, Input, Mp4OutputFormat, Output, QUALITY_MEDIUM, canEncodeVideo } from 'mediabunny';
-import { RawImage, pipeline, type ProgressInfo } from '@huggingface/transformers';
+import { RawImage, env, pipeline, type ProgressInfo } from '@huggingface/transformers';
 import type { TranscriptWord } from '../../core/types';
 
 export type AiTask =
@@ -15,6 +15,11 @@ export type AiEvent =
   | { type: 'progress'; id: number; stage: 'download' | 'work'; fraction: number }
   | { type: 'done'; id: number; result: unknown }
   | { type: 'error'; id: number; message: string };
+
+declare const __ORT_VERSION__: string;
+
+// The runtime's .wasm is too big to host with the app. The version is pinned to the installed library.
+env.backends.onnx.wasm!.wasmPaths = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${__ORT_VERSION__}/dist/`;
 
 const scope = self as unknown as {
   postMessage(message: AiEvent): void;

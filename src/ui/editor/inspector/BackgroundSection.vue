@@ -27,7 +27,7 @@ const status = computed(() => {
     <button v-else-if="clip.matte" class="btn" data-testid="matte-off" @click="editor.updateClip(clip.id, { matte: undefined }, 'Show background')">Show the background again</button>
     <template v-else>
       <button class="btn" :disabled="busy" data-testid="matte-on" @click="editor.removeBackground(clip.id)">Remove background</button>
-      <p class="muted note">Works best with people. The first use downloads a {{ MATTE_MODEL_MB }} MB model.{{ isVideo ? ' Video is slow: it can take 20 seconds or more for each second of footage. You can keep editing, and cancel at any time.' : '' }}</p>
+      <p class="muted note">Works best with people. The first use downloads a {{ MATTE_MODEL_MB }} MB model.{{ isVideo ? ' Video is slow: it can take 10 seconds or more for each second of footage. You can keep editing, and cancel at any time.' : '' }}</p>
     </template>
   </div>
 </template>
