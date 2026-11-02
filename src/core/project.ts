@@ -1,6 +1,8 @@
 import {
   SCHEMA_VERSION,
   type Asset,
+  type AdjustmentClip,
+  type BlendMode,
   type ClipFilter,
   type Clip,
   type Id,
@@ -147,6 +149,22 @@ export function createSolidClip(project: Project, trackId: Id, start: TimeMs, co
   };
 }
 
+/** Filters whatever is below it. Fills the frame so it is easy to see and to reason about. */
+export function createAdjustmentClip(project: Project, trackId: Id, start: TimeMs): AdjustmentClip {
+  const { width, height } = project.settings;
+  return {
+    id: createId('c_'),
+    type: 'adjustment',
+    trackId,
+    name: 'Adjustment layer',
+    start,
+    duration: DEFAULT_IMAGE_DURATION,
+    filter: {},
+    transform: { x: width / 2, y: height / 2, width, height, scale: 1, rotation: 0, opacity: 1 },
+    keyframes: {},
+  };
+}
+
 export interface ShapePreset {
   id: string;
   label: string;
@@ -256,6 +274,24 @@ export const FILTER_PRESETS: readonly { id: string; label: string; filter: ClipF
 
 export const isNeutralFilter = (f: ClipFilter | undefined): boolean => !f || Object.values(f).every((v) => !v);
 
+export const BLEND_MODES: readonly { id: BlendMode; label: string }[] = [
+  { id: 'multiply', label: 'Multiply' },
+  { id: 'screen', label: 'Screen' },
+  { id: 'overlay', label: 'Overlay' },
+  { id: 'darken', label: 'Darken' },
+  { id: 'lighten', label: 'Lighten' },
+  { id: 'color-dodge', label: 'Color dodge' },
+  { id: 'color-burn', label: 'Color burn' },
+  { id: 'hard-light', label: 'Hard light' },
+  { id: 'soft-light', label: 'Soft light' },
+  { id: 'difference', label: 'Difference' },
+  { id: 'exclusion', label: 'Exclusion' },
+  { id: 'hue', label: 'Hue' },
+  { id: 'saturation', label: 'Saturation' },
+  { id: 'color', label: 'Color' },
+  { id: 'luminosity', label: 'Luminosity' },
+];
+
 export const sameFilter = (a: ClipFilter | undefined, b: ClipFilter | undefined): boolean => {
   const keys = new Set([...Object.keys(a ?? {}), ...Object.keys(b ?? {})]) as Set<keyof ClipFilter>;
   return [...keys].every((k) => (a?.[k] ?? 0) === (b?.[k] ?? 0));
@@ -310,9 +346,9 @@ export function clipAfter(project: Project, clip: Clip): Clip | null {
 
 /** Time range of `clip`'s transition, or null when it has none or no clip follows it. */
 export function transitionSpan(project: Project, clip: Clip): { start: TimeMs; end: TimeMs; next: Clip } | null {
-  if (!('transition' in clip) || !clip.transition) return null;
+  if (!('transition' in clip) || !clip.transition || clip.type === 'adjustment') return null;
   const next = clipAfter(project, clip);
-  if (!next) return null;
+  if (!next || next.type === 'adjustment') return null;
   // At most each clip's whole length, so the two transitions of one clip can never overlap.
   const half = Math.min(clip.transition.duration, clip.duration, next.duration) / 2;
   const cut = clipEnd(clip);

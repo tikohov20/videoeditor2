@@ -2,8 +2,8 @@
 import { computed, ref } from 'vue';
 import Modal from '../components/Modal.vue';
 import { dragExited } from './pointerDrag';
-import { AudioLines, Blend, Film, Image as ImageIcon, Loader2, Plus, Square, Trash2, Type, Upload, AlertTriangle, Wand2 } from '@lucide/vue';
-import { ASSET_DRAG_TYPE, useEditor } from './context';
+import { AudioLines, Blend, Film, Image as ImageIcon, Loader2, Plus, Square, Trash2, Type, Upload, AlertTriangle, Wand2, Subtitles, SlidersHorizontal } from '@lucide/vue';
+import { ASSET_DRAG_TYPE, TRANSITION_DRAG_TYPE, useEditor } from './context';
 import { ACCEPTED_FILE_TYPES } from '../../engine/media/importer';
 import { formatDuration } from '../../core/timeline';
 import { FILTER_PRESETS, SHAPE_PRESETS, TRANSITION_TYPES, sameFilter } from '../../core/project';
@@ -56,6 +56,12 @@ function onDragOver(e: DragEvent) {
     e.preventDefault();
     dragging.value = true;
   }
+}
+function onCaptionFile(e: Event) {
+  const input = e.target as HTMLInputElement;
+  const file = input.files?.[0];
+  if (file) void editor.importCaptions(file);
+  input.value = '';
 }
 const kindIcon = { image: ImageIcon, gif: ImageIcon, video: Film, audio: AudioLines };
 
@@ -140,6 +146,10 @@ const errors = computed(() => {
     </section>
 
     <section v-else-if="tab === 'text'" class="content">
+      <label class="btn import" title="SRT or VTT file: each caption becomes a text clip on a new track">
+        <Subtitles :size="15" /> Import captions
+        <input type="file" accept=".srt,.vtt,text/vtt" hidden data-testid="caption-input" @change="onCaptionFile" />
+      </label>
       <p class="hint muted">Click to add at the playhead</p>
       <div class="presets">
         <button v-for="p in TEXT_PRESETS" :key="p.label" class="text-preset" :data-testid="`text-${p.label}`" @click="addTextPreset(p)">
@@ -161,7 +171,7 @@ const errors = computed(() => {
     <section v-else-if="tab === 'transitions'" class="content">
       <p class="hint muted">Click to add to the selected clip's cut, or the cut nearest the playhead</p>
       <div class="effects">
-        <button v-for="t in TRANSITION_TYPES" :key="t.id" class="effect" :data-testid="`transition-${t.id}`" @click="editor.setTransition(t.id)">
+        <button v-for="t in TRANSITION_TYPES" :key="t.id" class="effect" draggable="true" title="Click, or drag onto a cut" :data-testid="`transition-${t.id}`" @dragstart="$event.dataTransfer?.setData(TRANSITION_DRAG_TYPE, t.id)" @click="editor.setTransition(t.id)">
           <EffectThumb :transition="t.id" />
           <span>{{ t.label }}</span>
         </button>
@@ -169,7 +179,8 @@ const errors = computed(() => {
     </section>
 
     <section v-else-if="tab === 'filters'" class="content">
-      <p class="hint muted">Click to apply to the selected clip</p>
+      <button class="btn import" data-testid="add-adjustment" title="Filters everything on the tracks below it" @click="editor.addAdjustment()"><SlidersHorizontal :size="15" /> Add adjustment layer</button>
+      <p class="hint muted">Click to apply to the selected clip or layer</p>
       <div class="effects">
         <button v-for="f in FILTER_PRESETS" :key="f.id" class="effect" :class="{ on: editor.selectedClips.length === 1 && sameFilter(selectedFilter, f.filter) }" :data-testid="`filter-preset-${f.id}`" @click="editor.applyFilter(f.filter)">
           <EffectThumb :filter="f.filter" />

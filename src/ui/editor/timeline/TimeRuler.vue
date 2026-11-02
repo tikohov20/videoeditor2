@@ -5,6 +5,8 @@
  */
 import { onMounted, ref, watch } from 'vue';
 import { useEditor } from '../context';
+import { pointerDrag } from '../pointerDrag';
+import * as cmd from '../../../core/commands';
 import { formatRulerLabel, pxToTime, rulerSteps, snapToFrame, timeToPx } from '../../../core/timeline';
 
 const props = defineProps<{ height: number; zoom: number; scrollLeft: number; width: number; contentWidth: number }>();
@@ -45,6 +47,20 @@ function draw() {
       ctx.fillText(formatRulerLabel(t, major), x + 4, 5);
     }
   }
+  // markers
+  for (const m of editor.project.value.markers ?? []) {
+    const mx = Math.round(timeToPx(m.time, props.zoom) - props.scrollLeft);
+    if (mx < -6 || mx > w + 6) continue;
+    ctx.fillStyle = '#f5a524';
+    ctx.beginPath();
+    ctx.moveTo(mx - 4, h - 11);
+    ctx.lineTo(mx + 4, h - 11);
+    ctx.lineTo(mx + 4, h - 6);
+    ctx.lineTo(mx, h - 1);
+    ctx.lineTo(mx - 4, h - 6);
+    ctx.closePath();
+    ctx.fill();
+  }
   // playhead head
   const px = timeToPx(editor.time.value, props.zoom) - props.scrollLeft;
   if (px > -10 && px < w + 10) {
@@ -64,11 +80,40 @@ function draw() {
 function invalidate() {
   if (!raf) raf = requestAnimationFrame(draw);
 }
-watch(() => [props.zoom, props.scrollLeft, props.width, props.height, editor.time.value], invalidate);
+watch(() => [props.zoom, props.scrollLeft, props.width, props.height, editor.time.value, editor.project.value.markers], invalidate);
 onMounted(invalidate);
+
+/** The marker within grabbing distance of a pointer position. */
+function markerAt(e: MouseEvent) {
+  const x = e.clientX - (e.currentTarget as HTMLElement).getBoundingClientRect().left + props.scrollLeft;
+  return (editor.project.value.markers ?? []).find((m) => Math.abs(timeToPx(m.time, props.zoom) - x) <= 5);
+}
+
+function dragMarker(e: PointerEvent, id: string) {
+  const left = (e.currentTarget as HTMLElement).getBoundingClientRect().left;
+  pointerDrag(e, e.currentTarget as Element, {
+    onStart: () => editor.begin('Move marker'),
+    onMove(ev) {
+      const t = snapToFrame(pxToTime(Math.max(0, ev.clientX - left + props.scrollLeft), props.zoom), editor.project.value.settings.fps);
+      editor.apply('Move marker', (p) => cmd.moveMarker(p, id, t));
+    },
+    onClick: () => editor.seek(editor.project.value.markers?.find((m) => m.id === id)?.time ?? 0, true),
+    onFinish: (cancelled) => (cancelled ? editor.cancel() : editor.commit()),
+  });
+}
+
+function onMenu(e: MouseEvent) {
+  const marker = markerAt(e);
+  if (marker) editor.apply('Marker', (p) => ({ ...p, markers: p.markers?.filter((m) => m.id !== marker.id) }));
+}
 
 function onDown(e: PointerEvent) {
   if (e.button !== 0) return;
+  const marker = markerAt(e);
+  if (marker) {
+    dragMarker(e, marker.id);
+    return;
+  }
   const el = e.currentTarget as HTMLElement;
   el.setPointerCapture(e.pointerId);
   const wasPlaying = editor.playing.value;
@@ -97,6 +142,7 @@ function onDown(e: PointerEvent) {
       :style="{ width: width + 'px', height: height + 'px', transform: `translateX(${scrollLeft}px)` }"
       data-testid="ruler"
       @pointerdown="onDown"
+      @contextmenu.prevent="onMenu"
     />
   </div>
 </template>

@@ -160,7 +160,10 @@ const nodesNow = computed<SceneNode[]>(() => buildScene(editor.project.value, sc
 const selectedNodes = computed(() => {
   void editor.time.value;
   const sel = new Set(editor.selection.value);
-  return buildScene(editor.project.value, sceneTime(editor.time.value)).filter((n) => sel.has(n.clip.id));
+  // The outline shows where the clip rests, so handles stay usable while an entrance has it elsewhere or tiny.
+  return buildScene(editor.project.value, sceneTime(editor.time.value), true)
+    .filter((n) => sel.has(n.clip.id) && n.clip.type !== 'adjustment')
+    .map((n) => ({ ...n, transform: n.base ?? n.transform }));
 });
 
 const isLockedNode = (n: SceneNode) => cmd.isClipLocked(editor.project.value, n.clip);
@@ -209,9 +212,10 @@ function eventToProject(e: PointerEvent | MouseEvent | DragEvent): Point {
 
 /** Unlocked clips under a point, topmost first. */
 function nodesAt(p: Point): SceneNode[] {
-  const nodes = buildScene(editor.project.value, sceneTime(editor.time.value));
+  // Fully faded clips can still be picked: at the start of a fade-in the clip is invisible but there.
+  const nodes = buildScene(editor.project.value, sceneTime(editor.time.value), true);
   const locked = new Set(editor.project.value.tracks.filter((t) => t.locked).map((t) => t.id));
-  return nodes.filter((n) => !locked.has(n.clip.trackId) && hitTest(n.transform, p, 4 / view.value.scale)).reverse();
+  return nodes.filter((n) => n.clip.type !== 'adjustment' && !locked.has(n.clip.trackId) && hitTest(n.base ?? n.transform, p, 4 / view.value.scale)).reverse();
 }
 
 function pickNode(p: Point): SceneNode | null {
@@ -255,8 +259,9 @@ function onPointerDown(e: PointerEvent) {
   }
   const inMulti = editor.selection.value.length > 1 && editor.selection.value.includes(id);
   if (!editor.selection.value.includes(id)) editor.select([id]);
-  const start = node.transform;
-  const scene = buildScene(editor.project.value, sceneTime(editor.time.value));
+  // Editing starts from the clip at rest, not from where an entrance animation has it right now.
+  const start = node.base ?? node.transform;
+  const scene = buildScene(editor.project.value, sceneTime(editor.time.value), true);
   const sel = new Set(editor.selection.value);
   // Everything selected and visible moves together, keeping relative positions.
   const moving = scene.filter((n) => sel.has(n.clip.id) && !isLockedNode(n));
@@ -283,8 +288,8 @@ function onPointerDown(e: PointerEvent) {
       }
       for (const n of moving) {
         editor.setTransform(n.clip.id, {
-          x: Math.round((n.transform.x + x - start.x) * 10) / 10,
-          y: Math.round((n.transform.y + y - start.y) * 10) / 10,
+          x: Math.round(((n.base ?? n.transform).x + x - start.x) * 10) / 10,
+          y: Math.round(((n.base ?? n.transform).y + y - start.y) * 10) / 10,
         });
       }
     },
@@ -301,7 +306,7 @@ function onHandleDown(e: PointerEvent, node: SceneNode, handle: Handle) {
   e.stopPropagation();
   if (editor.playing.value) editor.pause();
   const id = node.clip.id;
-  const start = node.transform;
+  const start = node.base ?? node.transform;
   if (handle === 'rotate') {
     drag(e, 'Rotate', (ev) => {
       editor.setTransform(id, { rotation: rotationFromPoint(start, eventToProject(ev), ev.shiftKey ? 15 : 0) });
@@ -454,7 +459,7 @@ const handleSize = 9;
           </template>
           <!-- faint outlines of other visible clips help find things -->
           <template v-if="!editor.playing.value">
-            <polygon v-for="n in nodesNow.filter((x) => !editor.selection.value.includes(x.clip.id))" :key="'o' + n.clip.id" class="ghost" :points="outline(n.transform)" />
+            <polygon v-for="n in nodesNow.filter((x) => x.clip.type !== 'adjustment' && !editor.selection.value.includes(x.clip.id))" :key="'o' + n.clip.id" class="ghost" :points="outline(n.transform)" />
           </template>
         </svg>
         <textarea
@@ -476,6 +481,10 @@ const handleSize = 9;
         <button class="icon-btn sm" title="Zoom preview out" @click="setViewZoom(viewZoom / 1.25)"><Minus :size="13" /></button>
         <button class="pct" title="Fit preview" data-testid="view-fit" @click="setViewZoom(1)">{{ viewZoom === 1 ? 'Fit' : Math.round(viewZoom * 100) + '%' }}</button>
         <button class="icon-btn sm" title="Zoom preview in" @click="setViewZoom(viewZoom * 1.25)"><Plus :size="13" /></button>
+      </div>
+      <div v-if="editor.recordCountdown.value != null" class="countdown" data-testid="record-countdown">
+        <b>{{ editor.recordCountdown.value }}</b>
+        <span>Recording starts soon. Click the microphone to cancel.</span>
       </div>
       <div v-if="isEmpty" class="empty">
         <Upload :size="26" />
@@ -581,6 +590,22 @@ const handleSize = 9;
   background: transparent;
   color: var(--text-1);
   font-size: 11px;
+}
+.countdown {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 8px;
+  color: white;
+  background: rgba(0, 0, 0, 0.55);
+  pointer-events: none;
+}
+.countdown b {
+  font-size: 72px;
+  line-height: 1;
 }
 .empty {
   position: absolute;

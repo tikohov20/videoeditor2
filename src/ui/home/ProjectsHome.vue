@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
-import { Clapperboard, Copy, MoreHorizontal, Pencil, Plus, Trash2, Upload } from '@lucide/vue';
+import { Archive, ArchiveRestore, Clapperboard, Copy, MoreHorizontal, Pencil, Plus, Trash2, Upload } from '@lucide/vue';
 import Modal from '../components/Modal.vue';
 import { vFocus } from '../components/vFocus';
 import { repository } from '../repository';
@@ -9,11 +9,15 @@ import { setPendingImport } from '../pendingImport';
 import { createProject, RESOLUTION_PRESETS } from '../../core/project';
 import { formatDuration } from '../../core/timeline';
 import { derivedKeys, storageEstimate, type ProjectSummary } from '../../storage/projectRepository';
+import { BACKUP_EXTENSION, createBackup, restoreBackup } from '../../storage/backup';
+import { downloadBlob } from '../../engine/export/exporter';
 
 const projects = ref<ProjectSummary[]>([]);
 const thumbs = ref<Record<string, string>>({});
 const loading = ref(true);
 const error = ref('');
+/** A failed backup or restore: unlike `error`, this leaves the project list on screen. */
+const backupError = ref('');
 const showNew = ref(false);
 const newName = ref('');
 const newPreset = ref(0);
@@ -53,6 +57,29 @@ async function create(files?: File[]) {
 function openNew() {
   newName.value = '';
   showNew.value = true;
+}
+
+async function backup(p: ProjectSummary) {
+  menuFor.value = null;
+  try {
+    downloadBlob(await createBackup(repository, p.id), `${p.name.replace(/[\\/:*?"<>|]+/g, '_') || 'project'}${BACKUP_EXTENSION}`);
+  } catch (e) {
+    backupError.value = (e as Error).message || String(e);
+  }
+}
+
+async function onRestore(e: Event) {
+  const input = e.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = '';
+  if (!file) return;
+  try {
+    await restoreBackup(repository, file);
+    backupError.value = '';
+    await refresh();
+  } catch (err) {
+    backupError.value = (err as Error).message || String(err);
+  }
 }
 
 async function duplicate(p: ProjectSummary) {
@@ -142,6 +169,7 @@ onBeforeUnmount(() => {
     </header>
 
     <main>
+      <p v-if="backupError" class="error" role="alert">{{ backupError }}</p>
       <p v-if="error" class="error">{{ error }}</p>
       <template v-else-if="!loading">
         <div v-if="!hasProjects" class="empty">
@@ -155,6 +183,10 @@ onBeforeUnmount(() => {
                 <Upload :size="15" /> Choose files
                 <input type="file" multiple accept="image/*,video/*,audio/*" hidden @change="onPick" />
               </label>
+              <label class="btn">
+                <ArchiveRestore :size="15" /> Open backup
+                <input type="file" :accept="BACKUP_EXTENSION" hidden @change="onRestore" />
+              </label>
             </div>
           </div>
         </div>
@@ -163,6 +195,10 @@ onBeforeUnmount(() => {
           <div class="title-row">
             <h1>Projects</h1>
             <span class="muted">{{ projects.length }} project{{ projects.length === 1 ? '' : 's' }}</span>
+            <label class="btn restore">
+              <ArchiveRestore :size="15" /> Open backup
+              <input type="file" :accept="BACKUP_EXTENSION" hidden data-testid="restore-input" @change="onRestore" />
+            </label>
           </div>
           <ul class="grid" data-testid="project-list">
             <li class="card new" @click="openNew">
@@ -195,6 +231,7 @@ onBeforeUnmount(() => {
               <div v-if="menuFor === p.id" class="menu" @click.stop>
                 <button @click="startRename(p)"><Pencil :size="14" /> Rename</button>
                 <button @click="duplicate(p)"><Copy :size="14" /> Duplicate</button>
+                <button data-testid="backup-project" @click="backup(p)"><Archive :size="14" /> Back up to a file</button>
                 <button class="danger" @click="(confirmDelete = p), (menuFor = null)"><Trash2 :size="14" /> Delete</button>
               </div>
             </li>
@@ -300,6 +337,9 @@ main {
   align-items: baseline;
   gap: 10px;
   margin-bottom: 18px;
+}
+.restore {
+  margin-left: auto;
 }
 h1 {
   margin: 0;

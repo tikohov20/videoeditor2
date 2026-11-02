@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { computed } from 'vue';
+import { Rewind } from '@lucide/vue';
 import NumberField from '../../components/NumberField.vue';
 import { useEditor } from '../context';
 import { MAX_SPEED, MIN_SPEED, clipSpeed } from '../../../core/project';
@@ -7,6 +9,10 @@ import type { MediaClip } from '../../../core/types';
 const props = defineProps<{ clip: MediaClip }>();
 const editor = useEditor();
 const PRESETS = [0.25, 0.5, 1, 1.5, 2, 3, 4];
+
+const asset = computed(() => editor.project.value.assets[props.clip.assetId]);
+const canReverse = computed(() => asset.value?.kind === 'video' || asset.value?.kind === 'audio');
+const reversing = computed(() => editor.reversing.value);
 </script>
 
 <template>
@@ -32,6 +38,9 @@ const PRESETS = [0.25, 0.5, 1, 1.5, 2, 3, 4];
       <input type="checkbox" :checked="clip.keepPitch !== false" data-testid="keep-pitch" @change="editor.updateClip(props.clip.id, { keepPitch: ($event.target as HTMLInputElement).checked }, 'Keep pitch')" />
       Keep original pitch
     </label>
+    <button v-if="canReverse" class="btn" data-testid="reverse" :disabled="!!reversing" @click="editor.reverseClip(clip.id)">
+      <Rewind :size="14" /> {{ reversing ? `Reversing ${Math.round(reversing.progress * 100)}%` : 'Reverse' }}
+    </button>
   </div>
 </template>
 

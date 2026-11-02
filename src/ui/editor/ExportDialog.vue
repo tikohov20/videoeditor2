@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, ref } from 'vue';
 import { CheckCircle2, Download } from '@lucide/vue';
 import Modal from '../components/Modal.vue';
 import { useEditor } from './context';
-import { chooseCodecs, exportProject, downloadBlob, exportSupported, ExportCancelled, type ExportFile, type ExportQuality, type ExportResult } from '../../engine/export/exporter';
+import { GIF_MAX_SIDE, chooseCodecs, exportAudio, exportGif, exportProject, downloadBlob, exportSupported, ExportCancelled, type ExportFile, type ExportQuality, type ExportResult } from '../../engine/export/exporter';
 import { formatDuration } from '../../core/timeline';
 import { clipEnd } from '../../core/project';
 
@@ -21,6 +21,8 @@ const sizeIndex = ref(0);
 const quality = ref<ExportQuality>('high');
 const fps = ref(settings.fps);
 const includeAudio = ref(true);
+const format = ref<'video' | 'audio' | 'gif'>('video');
+const isVideo = computed(() => format.value === 'video');
 
 // Range
 const selected = editor.selectedClips;
@@ -33,7 +35,8 @@ const bounds = computed(() =>
 const STREAM_AFTER_MS = 5 * 60_000;
 type SaveFilePicker = (o: { suggestedName: string; types: { description: string; accept: Record<string, string[]> }[] }) => Promise<{ createWritable(): Promise<ExportFile> }>;
 const picker = (window as unknown as { showSaveFilePicker?: SaveFilePicker }).showSaveFilePicker;
-const toFile = ref(!!picker && editor.duration > STREAM_AFTER_MS);
+const wantsFile = ref(!!picker && editor.duration > STREAM_AFTER_MS);
+const toFile = computed({ get: () => wantsFile.value && isVideo.value, set: (v) => (wantsFile.value = v) });
 const savedToFile = ref(false);
 
 const dims = computed(() => {
@@ -69,8 +72,8 @@ async function start() {
   let file: ExportFile | undefined;
   let codecs;
   try {
-    codecs = await chooseCodecs(project, options);
-    if (toFile.value && picker) {
+    if (isVideo.value) codecs = await chooseCodecs(project, options);
+    if (toFile.value && picker && codecs) {
       const handle = await picker({
         suggestedName: `${baseName.value}.${codecs.container}`,
         types: [{ description: 'Video', accept: { [`video/${codecs.container}`]: [`.${codecs.container}`] } }],
@@ -90,19 +93,18 @@ async function start() {
   controller = new AbortController();
   started = performance.now();
   try {
-    result.value = await exportProject(project, (id) => editor.media.getBlob(id), {
-      ...options,
-      fps: fps.value,
-      quality: quality.value,
-      file,
-      codecs,
+    const getBlob = (id: string) => editor.media.getBlob(id);
+    const shared = {
       signal: controller.signal,
-      onProgress: (p) => {
+      onProgress: (p: { fraction: number; frame: number; totalFrames: number; stage: string }) => {
         progress.value = p.fraction;
-        stage.value = p.stage === 'video' ? `Rendering frame ${p.frame} / ${p.totalFrames}` : 'Finalizing';
+        stage.value = p.stage === 'video' ? (isVideo.value || format.value === 'gif' ? `Rendering frame ${p.frame} / ${p.totalFrames}` : 'Mixing audio') : 'Finalizing';
         elapsed.value = performance.now() - started;
       },
-    });
+    };
+    if (format.value === 'audio') result.value = await exportAudio(project, getBlob, { ...bounds.value, ...shared });
+    else if (format.value === 'gif') result.value = await exportGif(project, getBlob, { ...options, fps: Math.min(fps.value, 20), quality: quality.value, ...shared });
+    else result.value = await exportProject(project, getBlob, { ...options, fps: fps.value, quality: quality.value, file, codecs, ...shared });
     state.value = 'done';
     progress.value = 1;
     if (result.value.blob) downloadBlob(result.value.blob, fileName.value);
@@ -134,34 +136,45 @@ const sizeMB = computed(() => (result.value ? (result.value.size / 1e6).toFixed(
     <div v-else-if="editor.duration <= 0" class="warn">The timeline is empty — add some clips first.</div>
     <template v-else>
       <div class="form" :class="{ disabled: state === 'running' }">
-        <label>Resolution</label>
-        <select v-model.number="sizeIndex" class="input" :disabled="state === 'running'">
-          <option v-for="(s, i) in SIZES" :key="s.label" :value="i">{{ s.label }}</option>
+        <label>Format</label>
+        <select v-model="format" class="input" data-testid="export-format" :disabled="state === 'running'">
+          <option value="video">Video</option>
+          <option value="audio">Audio only</option>
+          <option value="gif">Animated GIF</option>
         </select>
-        <span class="muted dim">{{ dims.width }}×{{ dims.height }}</span>
-        <label>Frame rate</label>
-        <select v-model.number="fps" class="input" :disabled="state === 'running'">
-          <option v-for="f in [24, 25, 30, 50, 60]" :key="f" :value="f">{{ f }} fps</option>
-        </select>
-        <span />
-        <label>Quality</label>
-        <select v-model="quality" class="input" :disabled="state === 'running'">
-          <option value="low">Low (small file)</option>
-          <option value="medium">Medium</option>
-          <option value="high">High</option>
-          <option value="max">Maximum</option>
-        </select>
-        <span />
+        <span class="muted dim">{{ format === 'gif' ? `up to ${GIF_MAX_SIDE}px` : '' }}</span>
+        <template v-if="isVideo">
+          <label>Resolution</label>
+          <select v-model.number="sizeIndex" class="input" :disabled="state === 'running'">
+            <option v-for="(s, i) in SIZES" :key="s.label" :value="i">{{ s.label }}</option>
+          </select>
+          <span class="muted dim">{{ dims.width }}×{{ dims.height }}</span>
+          <label>Frame rate</label>
+          <select v-model.number="fps" class="input" :disabled="state === 'running'">
+            <option v-for="f in [24, 25, 30, 50, 60]" :key="f" :value="f">{{ f }} fps</option>
+          </select>
+          <span />
+          <label>Quality</label>
+          <select v-model="quality" class="input" :disabled="state === 'running'">
+            <option value="low">Low (small file)</option>
+            <option value="medium">Medium</option>
+            <option value="high">High</option>
+            <option value="max">Maximum</option>
+          </select>
+          <span />
+        </template>
         <label>Range</label>
         <select v-model="range" class="input" data-testid="export-range" :disabled="state === 'running' || !selected.length">
           <option value="all">Whole project</option>
           <option value="selection">Selected clips</option>
         </select>
         <span />
-        <label>Audio</label>
-        <label class="check"><input v-model="includeAudio" type="checkbox" :disabled="state === 'running'" /> Include audio</label>
-        <span />
-        <template v-if="picker">
+        <template v-if="isVideo">
+          <label>Audio</label>
+          <label class="check"><input v-model="includeAudio" type="checkbox" :disabled="state === 'running'" /> Include audio</label>
+          <span />
+        </template>
+        <template v-if="picker && isVideo">
           <label>Saving</label>
           <label class="check" title="Writes the video to disk while it renders, so long videos never have to fit in memory."><input v-model="toFile" type="checkbox" data-testid="export-to-file" :disabled="state === 'running'" /> Choose a file first and save as it renders</label>
           <span />
@@ -173,11 +186,11 @@ const sizeMB = computed(() => (result.value ? (result.value.size / 1e6).toFixed(
         <div class="bar"><div class="fill" :style="{ width: progress * 100 + '%' }" /></div>
         <div class="row muted">
           <span>{{ state === 'done' ? 'Done' : stage }}</span>
-          <span>{{ state === 'done' ? `${sizeMB} MB · ${result?.videoCodec}${result?.audioCodec ? ' + ' + result.audioCodec : ''}` : `${Math.round(progress * 100)}% ${eta}` }}</span>
+          <span>{{ state === 'done' ? `${sizeMB} MB · ${result?.summary}` : `${Math.round(progress * 100)}% ${eta}` }}</span>
         </div>
       </div>
       <p v-if="state === 'done' && savedToFile" class="ok"><CheckCircle2 :size="16" /> Your video was saved to the file you chose.</p>
-      <p v-else-if="state === 'done'" class="ok"><CheckCircle2 :size="16" /> Your video was downloaded as <b>{{ fileName }}</b>.</p>
+      <p v-else-if="state === 'done'" class="ok"><CheckCircle2 :size="16" /> Downloaded as <b>{{ fileName }}</b>.</p>
       <p v-if="state === 'error'" class="err">Export failed: {{ error }}</p>
     </template>
 

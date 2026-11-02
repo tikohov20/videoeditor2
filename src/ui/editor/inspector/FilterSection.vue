@@ -2,15 +2,18 @@
 import { computed } from 'vue';
 import { RotateCcw } from '@lucide/vue';
 import NumberField from '../../components/NumberField.vue';
+import KeyframeButton from './KeyframeButton.vue';
 import { useEditor } from '../context';
 import { isNeutralFilter } from '../../../core/project';
-import type { ClipFilter, VisualClipBase } from '../../../core/types';
+import { resolveFilter } from '../../../core/keyframes';
+import * as cmd from '../../../core/commands';
+import { FILTER_PROPS, type FilterProp, type VisualClipBase } from '../../../core/types';
 
 const props = defineProps<{ clip: VisualClipBase }>();
 const editor = useEditor();
-const filter = computed(() => props.clip.filter ?? {});
+const filter = computed(() => resolveFilter(props.clip, editor.slowTime.value) ?? {});
 
-const ROWS: { key: keyof ClipFilter; label: string; factor: number; suffix: string; min: number; max: number }[] = [
+const ROWS: { key: FilterProp; label: string; factor: number; suffix: string; min: number; max: number }[] = [
   { key: 'brightness', label: 'Brightness', factor: 100, suffix: '%', min: -1, max: 1 },
   { key: 'contrast', label: 'Contrast', factor: 100, suffix: '%', min: -1, max: 1 },
   { key: 'saturation', label: 'Saturation', factor: 100, suffix: '%', min: -1, max: 1 },
@@ -23,8 +26,13 @@ const ROWS: { key: keyof ClipFilter; label: string; factor: number; suffix: stri
   { key: 'blur', label: 'Blur', factor: 1, suffix: 'px', min: 0, max: 100 },
 ];
 
-function set(key: keyof ClipFilter, value: number) {
-  editor.updateClip(props.clip.id, { filter: { ...filter.value, [key]: value } }, 'Filter');
+function reset() {
+  editor.apply('Filter', (p) => {
+    const cleared = FILTER_PROPS.reduce((acc, prop) => cmd.clearKeyframes(acc, props.clip.id, `filter.${prop}`), p);
+    // The green screen has its own section and keeps working.
+    const { keyColor, keySimilarity, keySmoothness } = props.clip.filter ?? {};
+    return cmd.updateClip(cleared, props.clip.id, { filter: keyColor ? { keyColor, keySimilarity, keySmoothness } : undefined } as never);
+  });
 }
 </script>
 
@@ -32,23 +40,24 @@ function set(key: keyof ClipFilter, value: number) {
   <div class="insp-section">
     <div class="head">
       <span class="section-title">Filter</span>
-      <button class="icon-btn sm" title="Reset filter" data-testid="filter-reset" :disabled="isNeutralFilter(filter)" @click="editor.updateClip(clip.id, { filter: undefined }, 'Filter')"><RotateCcw :size="13" /></button>
+      <button class="icon-btn sm" title="Reset filter" data-testid="filter-reset" :disabled="isNeutralFilter(filter)" @click="reset"><RotateCcw :size="13" /></button>
     </div>
-    <NumberField
-      v-for="r in ROWS"
-      :key="r.key"
-      :model-value="filter[r.key] ?? 0"
-      :label="r.label"
-      :factor="r.factor"
-      :suffix="r.suffix"
-      :min="r.min"
-      :max="r.max"
-      :step="1"
-      :data-testid="`filter-${r.key}`"
-      @scrubstart="editor.begin('Filter')"
-      @scrubend="editor.commit()"
-      @update:model-value="(v: number) => set(r.key, v)"
-    />
+    <div v-for="r in ROWS" :key="r.key" class="row">
+      <NumberField
+        :model-value="filter[r.key] ?? 0"
+        :label="r.label"
+        :factor="r.factor"
+        :suffix="r.suffix"
+        :min="r.min"
+        :max="r.max"
+        :step="1"
+        :data-testid="`filter-${r.key}`"
+        @scrubstart="editor.begin('Filter')"
+        @scrubend="editor.commit()"
+        @update:model-value="(v: number) => editor.setAnimated(clip.id, `filter.${r.key}`, v, 'Filter')"
+      />
+      <KeyframeButton :clip="clip" :prop="`filter.${r.key}`" />
+    </div>
   </div>
 </template>
 
@@ -57,5 +66,11 @@ function set(key: keyof ClipFilter, value: number) {
   display: flex;
   align-items: center;
   justify-content: space-between;
+}
+.row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 4px;
 }
 </style>

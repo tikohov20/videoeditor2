@@ -130,7 +130,7 @@ export class ProjectRepository {
       name: name ?? `${src.name} (copy)`,
       createdAt: now,
       updatedAt: now,
-      assets: Object.fromEntries(Object.values(src.assets).map((a) => [assetMap.get(a.id)!, { ...a, id: assetMap.get(a.id)! }])),
+      assets: Object.fromEntries(Object.values(src.assets).map((a) => [assetMap.get(a.id)!, { ...a, id: assetMap.get(a.id)!, reverseOf: a.reverseOf && assetMap.get(a.reverseOf) }])),
       clips: Object.fromEntries(
         Object.values(src.clips).map((c) => [c.id, c.type === 'media' ? { ...c, assetId: assetMap.get(c.assetId) ?? c.assetId } : c]),
       ),

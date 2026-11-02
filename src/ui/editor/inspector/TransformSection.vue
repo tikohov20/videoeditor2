@@ -46,7 +46,8 @@ function reset() {
   const asset = props.clip.type === 'media' ? p.assets[(props.clip as unknown as { assetId: string }).assetId] : undefined;
   const base = asset?.width ? fitTransform(p.settings, asset.width, asset.height ?? asset.width) : null;
   editor.apply('Reset transform', (proj) => {
-    let out = cmd.clearKeyframes(proj, props.clip.id);
+    let out = ANIMATABLE_PROPS.reduce((acc, prop) => cmd.clearKeyframes(acc, props.clip.id, prop), proj);
+    if (props.clip.type === 'media' && (props.clip as unknown as { crop?: unknown }).crop) out = cmd.setCrop(out, props.clip.id, undefined, editor.time.value);
     out = cmd.setTransform(
       out,
       props.clip.id,

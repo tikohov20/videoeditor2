@@ -11,6 +11,9 @@ import type {
   AnimatableProp,
   Asset,
   Clip,
+  Crop,
+  FilterProp,
+  KeyframeProp,
   Easing,
   Id,
   MediaClip,
@@ -31,6 +34,7 @@ import {
   clipSpeed,
   clipsOnTrack,
   createId,
+  createTextClip,
   createTrack,
   maxClipDuration,
   trackIndex,
@@ -42,7 +46,9 @@ import {
   splitKeyframes,
   upsertKeyframe,
   evaluateKeyframes,
+  resolveTransform,
 } from './keyframes';
+import type { CaptionCue } from './captions';
 import { findFreeSlot, gapAt, overlaps } from './timeline';
 
 const round = (t: number) => Math.round(t * 1000) / 1000;
@@ -326,8 +332,8 @@ export function splitClip(project: Project, clipId: Id, time: TimeMs): { project
   const [kl, kr] = splitKeyframes(clip.keyframes, local);
   // A fade belongs to the outer edge of the clip, so the cut itself stays hard.
   // Likewise a transition stays at the far end, on the right part.
-  const left = { ...clip, duration: local, keyframes: kl, fadeOut: undefined, transition: undefined } as Clip;
-  const right = { ...clip, id: createId('c_'), start: round(clip.start + local), duration: round(clip.duration - local), keyframes: kr, fadeIn: undefined } as Clip;
+  const left = { ...clip, duration: local, keyframes: kl, fadeOut: undefined, animOut: undefined, transition: undefined } as Clip;
+  const right = { ...clip, id: createId('c_'), start: round(clip.start + local), duration: round(clip.duration - local), keyframes: kr, fadeIn: undefined, animIn: undefined } as Clip;
   if (right.type === 'media' && clip.type === 'media') right.sourceStart = round(clip.sourceStart + local * clipSpeed(clip));
   const clips = { ...project.clips, [left.id]: left, [right.id]: right };
   return { project: setClips(project, clips), newId: right.id };
@@ -390,14 +396,96 @@ export function setClipSpeed(project: Project, clipId: Id, speed: number): Proje
   const next = Math.min(MAX_SPEED, Math.max(MIN_SPEED, speed));
   const prev = clipSpeed(clip);
   if (next === prev) return project;
-  const k = prev / next;
-  const duration = round(Math.max(MIN_CLIP_DURATION, clip.duration * k));
-  const keyframes = { ...clip.keyframes };
-  for (const p of Object.keys(keyframes) as AnimatableProp[]) keyframes[p] = keyframes[p]!.map((f) => ({ ...f, time: round(f.time * k) }));
+  const changed = withSpeed(clip, next);
   const later = clipsOnTrack(project, clip.trackId).find((c) => c.start >= clipEnd(clip) - 0.001);
-  const overflow = later ? clip.start + duration - later.start : 0;
+  const overflow = later ? clip.start + changed.duration - later.start : 0;
   const room = overflow > 0 ? shiftClipsFrom(project, clip.trackId, later!.start, overflow) : project;
-  return replaceClip(room, { ...clip, speed: next, duration, keyframes });
+  return replaceClip(room, changed);
+}
+
+/** The clip at another speed: same stretch of source, so the length changes and keyframes stretch with it. */
+function withSpeed(clip: MediaClip, speed: number): MediaClip {
+  const k = clipSpeed(clip) / speed;
+  const keyframes = { ...clip.keyframes };
+  for (const p of Object.keys(keyframes) as KeyframeProp[]) keyframes[p] = keyframes[p]!.map((f) => ({ ...f, time: round(f.time * k) }));
+  return { ...clip, speed, duration: round(Math.max(MIN_CLIP_DURATION, clip.duration * k)), keyframes };
+}
+
+/** Switch a clip to the reversed copy of its file, so the same part of the footage plays backwards. */
+export function reverseClip(project: Project, clipId: Id, reversedAssetId: Id): Project {
+  const clip = project.clips[clipId];
+  const asset = project.assets[reversedAssetId];
+  if (clip?.type !== 'media' || isClipLocked(project, clip) || !asset?.durationMs) return project;
+  const used = clip.duration * clipSpeed(clip);
+  const sourceStart = round(Math.max(0, asset.durationMs - clip.sourceStart - used));
+  return replaceClip(project, { ...clip, assetId: reversedAssetId, sourceStart });
+}
+
+/**
+ * Crop a media clip. The box grows or shrinks with the visible part, and moves so that what
+ * stays visible stays where it was on screen.
+ */
+export function setCrop(project: Project, clipId: Id, crop: Crop | undefined, time: TimeMs): Project {
+  const clip = project.clips[clipId];
+  if (clip?.type !== 'media' || isClipLocked(project, clip)) return project;
+  const before = clip.crop ?? NO_CROP;
+  const after = crop ?? NO_CROP;
+  const width = (c: Crop) => 1 - c.left - c.right;
+  const height = (c: Crop) => 1 - c.top - c.bottom;
+  if (width(after) < 0.02 || height(after) < 0.02) return project;
+  const t = resolveTransform(clip, time);
+  const fullW = t.width / width(before);
+  const fullH = t.height / height(before);
+  // How far the center of the visible part moved, in the clip's own (flipped, rotated) axes.
+  const center = (near: number, far: number) => (1 + near - far) / 2;
+  const dx = (center(after.left, after.right) - center(before.left, before.right)) * fullW * t.scale * (clip.flipX ? -1 : 1);
+  const dy = (center(after.top, after.bottom) - center(before.top, before.bottom)) * fullH * t.scale * (clip.flipY ? -1 : 1);
+  const rad = (t.rotation * Math.PI) / 180;
+  const next = setTransform(
+    project,
+    clipId,
+    { x: t.x + dx * Math.cos(rad) - dy * Math.sin(rad), y: t.y + dx * Math.sin(rad) + dy * Math.cos(rad), width: fullW * width(after), height: fullH * height(after) },
+    time,
+  );
+  const isNone = after.left === 0 && after.right === 0 && after.top === 0 && after.bottom === 0;
+  return replaceClip(next, { ...(next.clips[clipId] as MediaClip), crop: isNone ? undefined : after });
+}
+
+const NO_CROP: Crop = { left: 0, top: 0, right: 0, bottom: 0 };
+
+/** Add a marker at `time`, or remove one that is within `tolerance` ms of it. */
+export function toggleMarker(project: Project, time: TimeMs, tolerance: TimeMs): Project {
+  const markers = project.markers ?? [];
+  const near = markers.find((m) => Math.abs(m.time - time) <= tolerance);
+  if (near) return { ...project, markers: markers.filter((m) => m !== near) };
+  return { ...project, markers: [...markers, { id: createId('m_'), time: round(time) }] };
+}
+
+export function moveMarker(project: Project, id: Id, time: TimeMs): Project {
+  return { ...project, markers: (project.markers ?? []).map((m) => (m.id === id ? { ...m, time: round(Math.max(0, time)) } : m)) };
+}
+
+/** Add one text clip per cue on a new top track. Cues that overlap are shortened so clips never do. */
+export function addCaptions(project: Project, cues: readonly CaptionCue[]): { project: Project; ids: Id[]; trackId: Id } {
+  const added = addTrack(project, 'visual', 0);
+  const { width, height } = project.settings;
+  const fontSize = Math.round(height * 0.05);
+  const clips = { ...added.project.clips };
+  const ids: Id[] = [];
+  cues.forEach((cue, i) => {
+    const end = Math.min(cue.end, cues[i + 1]?.start ?? Infinity);
+    if (end - cue.start < MIN_CLIP_DURATION) return;
+    const base = createTextClip(project, added.trackId, cue.start, cue.text, { fontSize, fontWeight: 600, background: 'rgba(0,0,0,0.6)' });
+    const lines = cue.text.split('\n').length;
+    const clip = {
+      ...base,
+      duration: round(end - cue.start),
+      transform: { ...base.transform, width: Math.round(width * 0.9), height: Math.round(fontSize * 1.2 * lines), y: Math.round(height * 0.88) },
+    };
+    clips[clip.id] = clip;
+    ids.push(clip.id);
+  });
+  return { project: setClips(added.project, clips), ids, trackId: added.trackId };
 }
 
 /**
@@ -514,7 +602,7 @@ export function setTransform(project: Project, clipId: Id, values: Partial<Trans
  * Toggle a keyframe for `prop` at absolute `time`.
  * Adding the first keyframe captures the current base value.
  */
-export function toggleKeyframe(project: Project, clipId: Id, prop: AnimatableProp, time: TimeMs): Project {
+export function toggleKeyframe(project: Project, clipId: Id, prop: KeyframeProp, time: TimeMs): Project {
   const clip = project.clips[clipId];
   if (!isEditableVisual(project, clip)) return project;
   const local = round(Math.min(Math.max(time - clip.start, 0), clip.duration));
@@ -523,21 +611,44 @@ export function toggleKeyframe(project: Project, clipId: Id, prop: AnimatablePro
   if (findKeyframeIndex(frames, local) >= 0) {
     nextFrames = removeKeyframeAt(frames, local);
   } else {
-    const value = frames && frames.length ? evaluateKeyframes(frames, local) : clip.transform[prop];
+    const value = frames && frames.length ? evaluateKeyframes(frames, local) : baseValue(clip, prop);
     nextFrames = upsertKeyframe(frames, local, value);
   }
   const keyframes = { ...clip.keyframes };
-  let transform = clip.transform;
-  if (nextFrames.length) keyframes[prop] = nextFrames;
-  else {
-    delete keyframes[prop];
-    // Keep the last animated value as the new base value so removing the last key does not jump.
-    transform = { ...transform, [prop]: frames![0].value };
+  if (nextFrames.length) {
+    keyframes[prop] = nextFrames;
+    return replaceClip(project, { ...clip, keyframes } as Clip);
   }
-  return replaceClip(project, { ...clip, transform, keyframes } as Clip);
+  delete keyframes[prop];
+  // Keep the last animated value as the new base value so removing the last key does not jump.
+  return replaceClip(project, withBaseValue({ ...clip, keyframes }, prop, frames![0].value));
 }
 
-export function setKeyframeEasing(project: Project, clipId: Id, prop: AnimatableProp, localTime: TimeMs, easing: Easing): Project {
+function baseValue(clip: Clip & VisualClipBase, prop: KeyframeProp): number {
+  if (prop === 'volume') return clip.type === 'media' ? clip.volume : 0;
+  if (prop.startsWith('filter.')) return clip.filter?.[prop.slice(7) as FilterProp] ?? 0;
+  return clip.transform[prop as AnimatableProp];
+}
+
+function withBaseValue(clip: Clip & VisualClipBase, prop: KeyframeProp, value: number): Clip {
+  if (prop === 'volume') return { ...clip, volume: value } as Clip;
+  if (prop.startsWith('filter.')) return { ...clip, filter: { ...clip.filter, [prop.slice(7)]: value } } as Clip;
+  return { ...clip, transform: { ...clip.transform, [prop]: value } } as Clip;
+}
+
+/** Set a volume or filter value at absolute `time`: keys it if it is animated, otherwise changes the base value. */
+export function setAnimatedValue(project: Project, clipId: Id, prop: KeyframeProp, value: number, time: TimeMs): Project {
+  const clip = project.clips[clipId];
+  if (!isEditableVisual(project, clip)) return project;
+  const frames = clip.keyframes[prop];
+  if (frames?.length) {
+    const local = round(Math.min(Math.max(time - clip.start, 0), clip.duration));
+    return replaceClip(project, { ...clip, keyframes: { ...clip.keyframes, [prop]: upsertKeyframe(frames, local, value) } } as Clip);
+  }
+  return baseValue(clip, prop) === value ? project : replaceClip(project, withBaseValue(clip, prop, value));
+}
+
+export function setKeyframeEasing(project: Project, clipId: Id, prop: KeyframeProp, localTime: TimeMs, easing: Easing): Project {
   const clip = project.clips[clipId];
   if (!isEditableVisual(project, clip)) return project;
   const frames = clip.keyframes[prop];
@@ -556,7 +667,7 @@ export function moveKeyframes(project: Project, clipId: Id, fromLocal: TimeMs, t
   if (Math.abs(to - fromLocal) < 0.5) return project;
   const keyframes = { ...clip.keyframes };
   let changed = false;
-  for (const p of Object.keys(keyframes) as AnimatableProp[]) {
+  for (const p of Object.keys(keyframes) as KeyframeProp[]) {
     const frames = keyframes[p]!;
     const i = findKeyframeIndex(frames, fromLocal);
     if (i < 0) continue;
@@ -568,7 +679,7 @@ export function moveKeyframes(project: Project, clipId: Id, fromLocal: TimeMs, t
   return changed ? replaceClip(project, { ...clip, keyframes } as Clip) : project;
 }
 
-export function clearKeyframes(project: Project, clipId: Id, prop?: AnimatableProp): Project {
+export function clearKeyframes(project: Project, clipId: Id, prop?: KeyframeProp): Project {
   const clip = project.clips[clipId];
   if (!isEditableVisual(project, clip)) return project;
   if (prop ? !clip.keyframes[prop] : !Object.keys(clip.keyframes).length) return project;

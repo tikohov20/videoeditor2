@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed } from 'vue';
-import { Pause, Play, Repeat, SkipBack, SkipForward, StepBack, StepForward } from '@lucide/vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { Camera, Mic, Pause, Play, Repeat, SkipBack, Square, SkipForward, StepBack, StepForward } from '@lucide/vue';
 import { useEditor } from '../context';
 import { formatTimecode } from '../../../core/timeline';
 import { formatKey } from '../../../editor/shortcuts';
@@ -10,6 +10,22 @@ const fps = computed(() => editor.project.value.settings.fps);
 const current = computed(() => formatTimecode(editor.time.value, fps.value));
 const total = computed(() => formatTimecode(editor.duration, fps.value));
 const hasSelection = computed(() => editor.selection.value.length > 0);
+
+// Elapsed recording time, ticking while a recording runs.
+const elapsed = ref(0);
+let timer: ReturnType<typeof setInterval> | undefined;
+watch(editor.recordingSince, (since) => {
+  clearInterval(timer);
+  elapsed.value = 0;
+  if (since != null) timer = setInterval(() => (elapsed.value = Math.floor((performance.now() - since) / 1000)), 200);
+});
+onBeforeUnmount(() => clearInterval(timer));
+const recordingTime = computed(() => `${Math.floor(elapsed.value / 60)}:${String(elapsed.value % 60).padStart(2, '0')}`);
+const recordTitle = computed(() => {
+  if (editor.recording.value) return 'Stop recording';
+  if (editor.recordCountdown.value != null) return 'Cancel recording';
+  return 'Record a voiceover from the microphone. The project plays silently while you record.';
+});
 </script>
 
 <template>
@@ -28,8 +44,11 @@ const hasSelection = computed(() => editor.selection.value.length > 0);
       <button class="icon-btn" title="Next frame (→)" @click="editor.stepFrames(1)"><StepForward :size="16" /></button>
       <button class="icon-btn" :title="hasSelection ? 'Go to end of selection' : 'Go to end (End)'" data-testid="go-end" @click="editor.seekToEdge('end')"><SkipForward :size="16" /></button>
       <button class="icon-btn" :class="{ active: editor.looping.value }" :title="`Loop ${hasSelection ? 'selection' : 'project'} (${formatKey('shift+l')})`" data-testid="loop" @click="editor.looping.value = !editor.looping.value"><Repeat :size="15" /></button>
+      <button class="icon-btn" :class="{ recording: editor.recording.value }" :title="recordTitle" data-testid="record" @click="editor.toggleRecording()"><Square v-if="editor.recording.value" :size="13" fill="currentColor" /><Mic v-else :size="15" /></button>
+      <button class="icon-btn" title="Save this frame as a PNG" data-testid="save-frame" @click="editor.saveFrame()"><Camera :size="15" /></button>
     </div>
-    <div class="right muted">{{ editor.project.value.settings.width }}×{{ editor.project.value.settings.height }} · {{ fps }} fps</div>
+    <div v-if="editor.recording.value" class="right rec" data-testid="record-status"><span class="dot" /> Recording {{ recordingTime }}</div>
+    <div v-else class="right muted">{{ editor.project.value.settings.width }}×{{ editor.project.value.settings.height }} · {{ fps }} fps</div>
   </div>
 </template>
 
@@ -69,6 +88,29 @@ const hasSelection = computed(() => editor.selection.value.length > 0);
 }
 .play:hover {
   background: white;
+}
+.recording {
+  color: #ff5a5a;
+  animation: pulse 1.2s ease-in-out infinite;
+}
+.rec {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #ff5a5a;
+  font-variant-numeric: tabular-nums;
+}
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #ff5a5a;
+  animation: pulse 1.2s ease-in-out infinite;
+}
+@keyframes pulse {
+  50% {
+    opacity: 0.45;
+  }
 }
 .right {
   justify-self: end;

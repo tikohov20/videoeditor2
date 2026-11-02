@@ -101,8 +101,7 @@ test.describe('transitions', () => {
         await twoColors(page);
         await page.getByTestId(`transition-${type}`).click();
         await goToCut(page);
-        await expect.poll(async () => first(await pixel(page, left.x, left.y))).toBe(true);
-        expect(second(await pixel(page, right.x, right.y))).toBe(true);
+        await expect.poll(async () => first(await pixel(page, left.x, left.y)) && second(await pixel(page, right.x, right.y))).toBe(true);
       });
     }
 
@@ -110,11 +109,9 @@ test.describe('transitions', () => {
       await twoColors(page);
       await page.getByTestId('transition-wipeUp').click();
       await goToCut(page);
-      await expect.poll(async () => isRed(await pixel(page, 0.5, 0.1))).toBe(true);
-      expect(isBlue(await pixel(page, 0.5, 0.9))).toBe(true);
+      await expect.poll(async () => isRed(await pixel(page, 0.5, 0.1)) && isBlue(await pixel(page, 0.5, 0.9))).toBe(true);
       await page.getByTestId('transition-wipeDown').click();
-      await expect.poll(async () => isBlue(await pixel(page, 0.5, 0.1))).toBe(true);
-      expect(isRed(await pixel(page, 0.5, 0.9))).toBe(true);
+      await expect.poll(async () => isBlue(await pixel(page, 0.5, 0.1)) && isRed(await pixel(page, 0.5, 0.9))).toBe(true);
     });
 
     test('dips pass through black or white; iris opens from the center', async ({ page }) => {
@@ -125,8 +122,7 @@ test.describe('transitions', () => {
       await page.getByTestId('transition-dipWhite').click();
       await expect.poll(async () => (await pixel(page)).g).toBeGreaterThan(245);
       await page.getByTestId('transition-iris').click();
-      await expect.poll(async () => isBlue(await pixel(page))).toBe(true);
-      expect(isRed(await pixel(page, 0.01, 0.01))).toBe(true);
+      await expect.poll(async () => isBlue(await pixel(page)) && isRed(await pixel(page, 0.01, 0.01))).toBe(true);
     });
   });
 

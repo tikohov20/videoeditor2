@@ -15,4 +15,6 @@ export function useEditor(): Editor {
 }
 
 /** MIME type used when dragging an asset from the media panel onto the timeline/viewer. */
+/** Drag data of a transition from the panel: its type. */
+export const TRANSITION_DRAG_TYPE = 'application/x-videoeditor-transition';
 export const ASSET_DRAG_TYPE = 'application/x-video-editor-asset';

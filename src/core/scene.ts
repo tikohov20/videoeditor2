@@ -2,8 +2,9 @@
  * Scene building: project + time -> ordered list of render nodes. Pure, no DOM.
  * The renderer (engine/render) draws these nodes; the exporter uses the exact same path.
  */
-import type { Asset, Clip, Id, Project, TimeMs, Transform, TransitionType, VisualClipBase } from './types';
-import { resolveTransform } from './keyframes';
+import type { Asset, Clip, ClipFilter, Id, Project, TimeMs, Transform, TransitionType, VisualClipBase } from './types';
+import { clipVolumeAt, resolveFilter, resolveTransform } from './keyframes';
+import { animate, type TextReveal } from './animations';
 import { clipEnd, clipSpeed, fadeFactor, transitionSpan } from './project';
 
 export interface SceneNode {
@@ -16,6 +17,12 @@ export interface SceneNode {
   sourceTime: TimeMs;
   /** Set on the two nodes of a running transition, which are always adjacent: 'from', then 'to'. */
   blend?: { side: 'from' | 'to'; type: TransitionType; progress: number };
+  /** Transform before entrance/exit animations and fades: what editing should start from. */
+  base?: Transform;
+  /** Filter at this moment, with animated values applied. */
+  filter?: ClipFilter;
+  /** Text clips: how much of the text shows. */
+  reveal?: TextReveal;
 }
 
 /** Time in the source media that should be shown at timeline `time`. */
@@ -32,7 +39,7 @@ export function sourceTimeFor(clip: Clip, asset: Asset | undefined, time: TimeMs
  * Visual nodes active at `time`, in paint order (bottom track first).
  * Audio-only clips and clips on hidden tracks are skipped.
  */
-export function buildScene(project: Project, time: TimeMs): SceneNode[] {
+export function buildScene(project: Project, time: TimeMs, includeInvisible = false): SceneNode[] {
   const nodes: SceneNode[] = [];
   const tracks = project.tracks;
   const byTrack = new Map<Id, Clip[]>();
@@ -68,7 +75,7 @@ export function buildScene(project: Project, time: TimeMs): SceneNode[] {
     if (!clips) continue;
     for (const clip of clips) {
       const node = nodeFor(project, clip, time);
-      if (node && node.transform.opacity > 0) nodes.push(node);
+      if (node && (includeInvisible || node.transform.opacity > 0)) nodes.push(node);
     }
   }
   return nodes;
@@ -79,9 +86,11 @@ function nodeFor(project: Project, clip: Clip, time: TimeMs): SceneNode | null {
   const asset = clip.type === 'media' ? project.assets[clip.assetId] : undefined;
   if (clip.type === 'media' && (!asset || asset.kind === 'audio')) return null;
   const base = resolveTransform(clip, time);
-  const fade = fadeFactor(clip, Math.max(0, Math.min(clip.duration, time - clip.start)));
-  const transform = fade < 1 ? { ...base, opacity: base.opacity * fade } : base;
-  return { clip, asset, transform, sourceTime: sourceTimeFor(clip, asset, time) };
+  const local = Math.max(0, Math.min(clip.duration, time - clip.start));
+  const fade = fadeFactor(clip, local);
+  const animated = animate(clip, base, local, project.settings);
+  const transform = fade < 1 ? { ...animated.transform, opacity: animated.transform.opacity * fade } : animated.transform;
+  return { clip, asset, base, transform, reveal: animated.reveal, filter: resolveFilter(clip, time), sourceTime: sourceTimeFor(clip, asset, time) };
 }
 
 export interface AudioNode {
@@ -95,29 +104,67 @@ export interface AudioNode {
   timelineEnd: TimeMs;
   volume: number;
   speed: number;
+  /** Transition this clip fades in through, and the one it fades out through. */
+  crossIn?: Span;
+  crossOut?: Span;
 }
 
-/** Audible clips intersecting [from, to). */
+interface Span {
+  start: TimeMs;
+  end: TimeMs;
+}
+
+/** Audible clips intersecting [from, to). A clip with a transition keeps sounding into it, cross-faded. */
 export function buildAudioPlan(project: Project, from: TimeMs, to = Infinity): AudioNode[] {
   const out: AudioNode[] = [];
   const muted = new Set(project.tracks.filter((t) => t.muted).map((t) => t.id));
+  const incoming = new Map<Id, Span>();
+  const outgoing = new Map<Id, Span>();
+  for (const id in project.clips) {
+    const span = transitionSpan(project, project.clips[id]);
+    if (!span) continue;
+    outgoing.set(id, span);
+    incoming.set(span.next.id, span);
+  }
   for (const id in project.clips) {
     const clip = project.clips[id];
-    if (clip.type !== 'media' || muted.has(clip.trackId) || clip.volume <= 0) continue;
+    if (clip.type !== 'media' || muted.has(clip.trackId) || (clip.volume <= 0 && !clip.keyframes.volume?.length)) continue;
     const asset = project.assets[clip.assetId];
     if (!asset || !(asset.kind === 'audio' || (asset.kind === 'video' && asset.hasAudio))) continue;
-    const end = clip.start + clip.duration;
-    if (end <= from || clip.start >= to) continue;
-    const timelineStart = Math.max(from, clip.start);
+    const speed = clipSpeed(clip);
+    const crossIn = incoming.get(id);
+    const crossOut = outgoing.get(id);
+    // Into a transition only as far as the file has sound.
+    const start = crossIn ? Math.max(crossIn.start, clip.start - clip.sourceStart / speed) : clip.start;
+    const fileEnd = asset.durationMs == null ? Infinity : clip.start + (asset.durationMs - clip.sourceStart) / speed;
+    const end = crossOut ? Math.max(clip.start + clip.duration, Math.min(crossOut.end, fileEnd)) : clip.start + clip.duration;
+    if (end <= from || start >= to) continue;
+    const timelineStart = Math.max(from, start);
     out.push({
       clip,
       asset,
-      sourceOffset: (clip.sourceStart + (timelineStart - clip.start) * clipSpeed(clip)) / 1000,
+      sourceOffset: (clip.sourceStart + (timelineStart - clip.start) * speed) / 1000,
       timelineStart,
       timelineEnd: Math.min(end, to),
       volume: clip.volume,
-      speed: clipSpeed(clip),
+      speed,
+      crossIn,
+      crossOut,
     });
   }
   return out;
+}
+
+/** Does this node's gain change over time? */
+export const hasGainAutomation = (n: AudioNode) => !!(n.crossIn || n.crossOut || n.clip.fadeIn || n.clip.fadeOut || n.clip.keyframes.volume?.length);
+
+/** Linear gain of an audio node at timeline time `t`: volume keyframes, fades and transition cross-fades. */
+export function audioGainAt(node: AudioNode, t: TimeMs): number {
+  const { clip, crossIn, crossOut } = node;
+  const local = Math.max(0, Math.min(clip.duration, t - clip.start));
+  let gain = clipVolumeAt(clip, local) * fadeFactor(clip, local);
+  const ramp = (s: Span) => Math.max(0, Math.min(1, (t - s.start) / (s.end - s.start)));
+  if (crossIn) gain *= ramp(crossIn);
+  if (crossOut) gain *= 1 - ramp(crossOut);
+  return gain;
 }

@@ -3,9 +3,9 @@ import { computed } from 'vue';
 import { ChevronLeft, ChevronRight } from '@lucide/vue';
 import { useEditor } from '../context';
 import { findKeyframeIndex } from '../../../core/keyframes';
-import type { AnimatableProp, VisualClipBase } from '../../../core/types';
+import type { KeyframeProp, VisualClipBase } from '../../../core/types';
 
-const props = defineProps<{ clip: VisualClipBase; prop: AnimatableProp }>();
+const props = defineProps<{ clip: VisualClipBase; prop: KeyframeProp }>();
 const editor = useEditor();
 
 const frames = computed(() => props.clip.keyframes[props.prop] ?? []);

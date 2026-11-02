@@ -7,7 +7,7 @@
 import { computed, onMounted, ref, watch } from 'vue';
 import type { Asset, Clip } from '../../../core/types';
 import type { AssetPreview } from '../../../editor/Editor';
-import { keyframeTimes } from '../../../core/keyframes';
+import { clipVolumeAt, keyframeTimes } from '../../../core/keyframes';
 import { timeToPx, pxToTime } from '../../../core/timeline';
 import { clipSpeed } from '../../../core/project';
 import { PEAKS_PER_SECOND } from '../../../engine/media/importer';
@@ -92,12 +92,13 @@ function drawWave() {
     const i1 = Math.max(i0 + 1, Math.floor((t1 / 1000) * PEAKS_PER_SECOND));
     let m = 0;
     for (let i = i0; i < i1 && i < peaks.length; i++) if (peaks[i] > m) m = peaks[i];
-    const amp = Math.min(1, m) * (mid - 1) * (props.clip.type === 'media' ? Math.min(props.clip.volume, 1.5) : 1);
+    const volume = props.clip.type === 'media' ? clipVolumeAt(props.clip, pxToTime(visible.value.a + x, props.zoom)) : 1;
+    const amp = Math.min(1, m) * (mid - 1) * Math.min(volume, 1.5);
     if (amp > 0.3) ctx.fillRect(x, mid - amp, 1, amp * 2);
   }
 }
 const hasWave = computed(() => !!props.preview?.peaks && (kind.value === 'audio' || (kind.value === 'video' && props.asset?.hasAudio)));
-watch([() => props.preview?.peaks, visible, () => props.zoom, sourceStart, speed, () => (props.clip.type === 'media' ? props.clip.volume : 1)], () => drawWave(), { flush: 'post' });
+watch([() => props.preview?.peaks, visible, () => props.zoom, sourceStart, speed, () => (props.clip.type === 'media' ? props.clip.volume : 1), () => (props.clip.type === 'media' ? props.clip.keyframes.volume : undefined)], () => drawWave(), { flush: 'post' });
 onMounted(drawWave);
 
 // ---- keyframe markers ----
@@ -159,6 +160,9 @@ const kfMarks = computed(() => {
 }
 .clip.shape {
   background: #6d4fc4;
+}
+.clip.adjustment {
+  background: repeating-linear-gradient(135deg, #5a4a2a, #5a4a2a 8px, #4a3d22 8px, #4a3d22 16px);
 }
 .clip.missing {
   background: repeating-linear-gradient(45deg, #3a1d22, #3a1d22 6px, #2a1418 6px, #2a1418 12px);

@@ -3,9 +3,8 @@
  * The preview and the exporter both play these, so they cannot disagree.
  */
 import type { AudioBufferSink } from 'mediabunny';
-import type { AudioNode } from '../../core/scene';
-import { fadeFactor } from '../../core/project';
-import type { Clip, TimeMs } from '../../core/types';
+import { audioGainAt, hasGainAutomation, type AudioNode } from '../../core/scene';
+import type { TimeMs } from '../../core/types';
 import { TimeStretcher } from './timeStretch';
 
 export interface AudioChunk {
@@ -66,12 +65,15 @@ export async function* clipAudioChunks(sink: AudioBufferSink, first: number, nod
   }
 }
 
-/** Automate a clip's volume and fades on `param`, where clip-local time `local` falls at context time `at`. */
-export function scheduleVolume(param: AudioParam, clip: Clip, volume: number, local: TimeMs, at: number) {
-  const value = (l: TimeMs) => volume * fadeFactor(clip, l);
-  param.setValueAtTime(value(local), at);
-  const corners = [clip.fadeIn ?? 0, clip.duration - (clip.fadeOut ?? 0), clip.duration];
-  for (const c of corners) {
-    if (c > local) param.linearRampToValueAtTime(value(c), at + (c - local) / 1000);
+const GAIN_STEP_MS = 40;
+
+/** Automate a node's gain on `param` over timeline range [from, to], where `from` falls at context time `at`. */
+export function scheduleGain(param: AudioParam, node: AudioNode, from: TimeMs, to: TimeMs, at: number) {
+  param.setValueAtTime(audioGainAt(node, from), at);
+  if (!hasGainAutomation(node)) return;
+  for (let t = from + GAIN_STEP_MS; ; t += GAIN_STEP_MS) {
+    const end = Math.min(t, to);
+    param.linearRampToValueAtTime(audioGainAt(node, end), at + (end - from) / 1000);
+    if (end >= to) return;
   }
 }

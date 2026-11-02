@@ -1,4 +1,5 @@
-import type { AnimatableProp, Easing, Keyframe, KeyframeMap, TimeMs, Transform, VisualClipBase } from './types';
+import type { AnimatableProp, ClipFilter, Easing, Keyframe, KeyframeMap, KeyframeProp, MediaClip, TimeMs, Transform, VisualClipBase } from './types';
+import { FILTER_PROPS } from './types';
 import { ANIMATABLE_PROPS } from './types';
 
 export const EASINGS: Record<Easing, (t: number) => number> = {
@@ -61,6 +62,22 @@ export function resolveTransform(clip: VisualClipBase, time: TimeMs): Transform 
   return out ?? clip.transform;
 }
 
+/** The clip's filter at `time`, with animated values applied. */
+export function resolveFilter(clip: VisualClipBase, time: TimeMs): ClipFilter | undefined {
+  let out = clip.filter;
+  for (const prop of FILTER_PROPS) {
+    const frames = clip.keyframes[`filter.${prop}`];
+    if (frames?.length) out = { ...out, [prop]: evaluateKeyframes(frames, time - clip.start) };
+  }
+  return out;
+}
+
+/** A media clip's volume at `local` ms after its start. */
+export function clipVolumeAt(clip: MediaClip, local: TimeMs): number {
+  const frames = clip.keyframes.volume;
+  return frames?.length ? evaluateKeyframes(frames, local) : clip.volume;
+}
+
 export function hasKeyframes(clip: VisualClipBase, prop?: AnimatableProp): boolean {
   if (prop) return (clip.keyframes[prop]?.length ?? 0) > 0;
   return ANIMATABLE_PROPS.some((p) => (clip.keyframes[p]?.length ?? 0) > 0);
@@ -101,7 +118,7 @@ export function keyframeTimes(keyframes: KeyframeMap): TimeMs[] {
 export function splitKeyframes(keyframes: KeyframeMap, at: TimeMs): [KeyframeMap, KeyframeMap] {
   const left: KeyframeMap = {};
   const right: KeyframeMap = {};
-  for (const p of ANIMATABLE_PROPS) {
+  for (const p of Object.keys(keyframes) as KeyframeProp[]) {
     const frames = keyframes[p];
     if (!frames || !frames.length) continue;
     const v = evaluateKeyframes(frames, at);
@@ -125,7 +142,7 @@ export function splitKeyframes(keyframes: KeyframeMap, at: TimeMs): [KeyframeMap
 export function shiftKeyframes(keyframes: KeyframeMap, delta: TimeMs): KeyframeMap {
   if (delta === 0) return keyframes;
   const out: KeyframeMap = {};
-  for (const p of ANIMATABLE_PROPS) {
+  for (const p of Object.keys(keyframes) as KeyframeProp[]) {
     const frames = keyframes[p];
     if (!frames) continue;
     out[p] = frames.map((k) => ({ ...k, time: k.time + delta }));

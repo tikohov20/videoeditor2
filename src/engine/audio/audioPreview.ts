@@ -8,7 +8,7 @@
 import { ALL_FORMATS, AudioBufferSink, BlobSource, Input } from 'mediabunny';
 import type { Id, Project, TimeMs } from '../../core/types';
 import { buildAudioPlan, type AudioNode } from '../../core/scene';
-import { clipAudioChunks, scheduleVolume } from './clipAudio';
+import { clipAudioChunks, scheduleGain } from './clipAudio';
 
 const LOOKAHEAD_S = 1.5;
 
@@ -82,7 +82,7 @@ export class AudioPreview {
 
     // Timeline position (s) where this clip's audible part starts, relative to `from`.
     const startDelay = (node.timelineStart - from) / 1000;
-    scheduleVolume(gain.gain, node.clip, node.volume, node.timelineStart - node.clip.start, ctxStart + startDelay);
+    scheduleGain(gain.gain, node, node.timelineStart, node.timelineEnd, ctxStart + startDelay);
     const it = clipAudioChunks(e.sink, e.first, node);
     try {
       for await (const chunk of it) {

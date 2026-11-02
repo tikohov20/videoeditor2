@@ -116,7 +116,9 @@ export class TimeStretcher {
       const tail = this.tail[c];
       const at = pos - this.dropped;
       const read = (i: number) => (at + i >= 0 && at + i < end ? data[at + i] : 0);
-      for (let i = 0; i < this.hopOut; i++) block[i] = tail[i] + read(i) * this.window[i];
+      // The first window has nothing to overlap with, so it starts at full level.
+      const first = this.previous == null;
+      for (let i = 0; i < this.hopOut; i++) block[i] = tail[i] + read(i) * (first ? 1 : this.window[i]);
       for (let i = 0; i < this.hopOut; i++) tail[i] = read(i + this.hopOut) * this.window[i + this.hopOut];
       out.push(block);
     }

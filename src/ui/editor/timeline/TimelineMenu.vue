@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /** Right-click menu for a clip, or for empty lane space when `clip` is absent. */
-import { computed, onBeforeUnmount, onMounted } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useEditor } from '../context';
 import { formatKey } from '../../../editor/shortcuts';
 import { clipAfter, clipSpeed } from '../../../core/project';
@@ -14,14 +14,19 @@ const asset = computed(() => (props.clip?.type === 'media' ? editor.project.valu
 const isVideo = computed(() => asset.value?.kind === 'video' && props.clip?.type === 'media' && !props.clip.audioOnly);
 const canSeparate = computed(() => isVideo.value && asset.value?.hasAudio && props.clip?.type === 'media' && props.clip.volume > 0);
 const canFreeze = computed(() => isVideo.value && !!props.clip && editor.time.value >= props.clip.start && editor.time.value < props.clip.start + props.clip.duration);
-const canTransition = computed(() => !!props.clip && 'transform' in props.clip && !!clipAfter(editor.project.value, props.clip) && !(props.clip.type === 'media' && props.clip.audioOnly));
+const canTransition = computed(() => !!props.clip && 'transform' in props.clip && !!clipAfter(editor.project.value, props.clip) && props.clip.type !== 'adjustment' && !(props.clip.type === 'media' && props.clip.audioOnly));
 const hasTransition = computed(() => !!props.clip && 'transition' in props.clip && !!props.clip.transition);
+const canReverse = computed(() => asset.value?.kind === 'video' || asset.value?.kind === 'audio');
 const hasSpeed = computed(() => !!asset.value && asset.value.kind !== 'image');
 
 function run(action: () => void) {
   action();
   emit('close');
 }
+/** Opens at the pointer, moved as needed to stay fully inside the window. */
+const element = ref<HTMLElement | null>(null);
+const position = ref({ left: props.x, top: props.y });
+const MARGIN = 8;
 const close = () => emit('close');
 const onKey = (e: KeyboardEvent) => {
   if (e.key !== 'Escape') return;
@@ -29,6 +34,11 @@ const onKey = (e: KeyboardEvent) => {
   close();
 };
 onMounted(() => {
+  const { width, height } = element.value!.getBoundingClientRect();
+  position.value = {
+    left: Math.max(MARGIN, Math.min(props.x, window.innerWidth - width - MARGIN)),
+    top: Math.max(MARGIN, Math.min(props.y, window.innerHeight - height - MARGIN)),
+  };
   window.addEventListener('pointerdown', close);
   window.addEventListener('keydown', onKey, true);
 });
@@ -40,7 +50,7 @@ onBeforeUnmount(() => {
 
 <template>
   <Teleport to="body">
-    <div class="menu" role="menu" data-testid="timeline-menu" :style="{ left: x + 'px', top: y + 'px' }" @pointerdown.stop @contextmenu.prevent>
+    <div ref="element" class="menu" role="menu" data-testid="timeline-menu" :style="{ left: position.left + 'px', top: position.top + 'px' }" @pointerdown.stop @contextmenu.prevent>
       <template v-if="clip">
         <button role="menuitem" @click="run(() => editor.splitAtPlayhead())">Split at playhead <kbd>{{ formatKey('s') }}</kbd></button>
         <button role="menuitem" @click="run(() => editor.duplicateSelection())">Duplicate <kbd>{{ formatKey('mod+d') }}</kbd></button>
@@ -51,6 +61,7 @@ onBeforeUnmount(() => {
         <button v-if="canSeparate" role="menuitem" data-testid="menu-separate" @click="run(() => editor.separateAudio(clip!.id))">Separate audio</button>
         <button v-if="canTransition && !hasTransition" role="menuitem" data-testid="menu-transition" @click="run(() => editor.setTransition('dissolve', clip!.id))">Add transition</button>
         <button v-if="canTransition && hasTransition" role="menuitem" data-testid="menu-remove-transition" @click="run(() => editor.updateClip(clip!.id, { transition: undefined }, 'Transition'))">Remove transition</button>
+        <button v-if="canReverse" role="menuitem" data-testid="menu-reverse" @click="run(() => void editor.reverseClip(clip!.id))">Reverse</button>
         <div v-if="hasSpeed" class="speeds">
           <span>Speed</span>
           <button v-for="s in [0.5, 1, 2]" :key="s" :class="{ on: clipSpeed(clip) === s }" :data-testid="`menu-speed-${s}`" @click="run(() => editor.setClipSpeed(clip!.id, s))">{{ s }}×</button>

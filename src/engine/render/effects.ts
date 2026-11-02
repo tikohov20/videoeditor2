@@ -50,6 +50,9 @@ in vec2 uv; out vec4 color;
 uniform sampler2D image;
 uniform vec2 texel;
 uniform float brightness, contrast, saturation, hue, temperature, tint, sepia, vignette, sharpen;
+uniform bool keyOn;
+uniform vec3 keyColor;
+uniform float keySimilarity, keySmoothness;
 const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
 void main() {
   vec4 src = texture(image, uv);
@@ -60,6 +63,17 @@ void main() {
   }
   if (src.a <= 0.0) { color = vec4(0.0); return; }
   vec3 c = src.rgb / src.a;
+  float alpha = src.a;
+  if (keyOn) {
+    // Compare colour only (not lightness), so shadows on the screen key out too.
+    mat3 toChroma = mat3(-0.169, 0.5, 0.0, -0.331, -0.419, 0.0, 0.5, -0.081, 0.0);
+    float d = distance((toChroma * c).xy, (toChroma * keyColor).xy);
+    float edge = keySimilarity * 0.6;
+    float keep = smoothstep(edge, edge + max(keySmoothness * 0.3, 0.001), d);
+    alpha *= keep;
+    // Take the screen's colour out of what remains at the edge.
+    if (keep < 1.0) c = mix(vec3(dot(c, LUMA)), c, keep);
+  }
   c += brightness * 0.5;
   c = (c - 0.5) * (contrast >= 0.0 ? 1.0 + contrast * 2.0 : 1.0 + contrast) + 0.5;
   float l = dot(c, LUMA);
@@ -75,7 +89,7 @@ void main() {
     c = mix(c, toned, sepia);
   }
   if (vignette > 0.0) c *= 1.0 - vignette * smoothstep(0.35, 0.95, length((uv - 0.5) * 1.414));
-  color = vec4(clamp(c, 0.0, 1.0) * src.a, src.a);
+  color = vec4(clamp(c, 0.0, 1.0) * alpha, alpha);
 }`;
 
 // `type` is an index into TRANSITION_TYPES; the cases below must stay in the same order.
@@ -280,6 +294,13 @@ class EffectCompositor {
     this.draw(this.colorPass, c, { image: input }, (g) => {
       const u = (name: string) => this.colorPass.uniform(name);
       g.uniform2f(u('texel'), 1 / this.width, 1 / this.height);
+      g.uniform1i(u('keyOn'), f.keyColor ? 1 : 0);
+      if (f.keyColor) {
+        const n = parseInt(f.keyColor.slice(1), 16);
+        g.uniform3f(u('keyColor'), ((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255);
+        g.uniform1f(u('keySimilarity'), f.keySimilarity ?? 0.4);
+        g.uniform1f(u('keySmoothness'), f.keySmoothness ?? 0.2);
+      }
       for (const key of ['brightness', 'contrast', 'saturation', 'hue', 'temperature', 'tint', 'sepia', 'vignette', 'sharpen'] as const) g.uniform1f(u(key), f[key] ?? 0);
     });
     return c.texture;

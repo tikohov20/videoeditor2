@@ -27,7 +27,11 @@ export default defineConfig({
       use: {
         ...devices['Desktop Chrome'],
         viewport: { width: 1440, height: 900 },
-        launchOptions: process.env.PW_CHROMIUM_PATH ? { executablePath: process.env.PW_CHROMIUM_PATH } : {},
+        launchOptions: {
+          // A beeping fake microphone, granted without a prompt, for the voiceover test.
+          args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'],
+          ...(process.env.PW_CHROMIUM_PATH ? { executablePath: process.env.PW_CHROMIUM_PATH } : {}),
+        },
       },
     },
   ],

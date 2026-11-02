@@ -14,6 +14,9 @@ Built with Vue 3 + TypeScript, WebCodecs (via [mediabunny](https://mediabunny.de
   Thumbnails, timeline filmstrips and audio waveforms are generated on import, in the background.
   Videos above 1280 px also get a smaller copy for smooth previewing; export always uses the original.
 - **Effects** — 16 transitions on cuts, filters and colour adjustments per clip, shapes and emoji stickers.
+- **More editing** — crop, masks, blend modes, green screen, adjustment layers, entrance and exit animations,
+  reverse, volume and filter keyframes, markers, SRT/VTT captions and voiceover recording.
+- **Output** — video, audio only, animated GIF, single PNG frames, and `.vproj` project backups.
 - **Timeline** — multiple video and audio tracks, drag clips (also across tracks), trim edges,
   split (`S`), ripple delete, duplicate, copy/paste, snapping to clip edges and the playhead,
   zoom (`Ctrl/⌘ + wheel`), track hide / mute / lock.

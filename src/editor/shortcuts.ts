@@ -122,6 +122,7 @@ registerShortcut({ id: 'nudge-up', repeatable: true, keys: ['alt+ArrowUp', 'alt+
 registerShortcut({ id: 'nudge-down', repeatable: true, keys: ['alt+ArrowDown', 'alt+shift+ArrowDown'], description: 'Nudge selection down (Shift = 10px)', group: 'Editing', run: (ed, e) => ed.nudgeSelection(0, e.shiftKey ? 10 : 1) });
 
 registerShortcut({ id: 'loop', keys: ['shift+l'], description: 'Toggle loop', group: 'Playback', run: (ed) => (ed.looping.value = !ed.looping.value) });
+registerShortcut({ id: 'marker', keys: ['m'], description: 'Add or remove a marker', group: 'Timeline', run: (ed) => ed.toggleMarker() });
 registerShortcut({ id: 'split', keys: ['s', 'mod+b'], description: 'Split at playhead', group: 'Timeline', run: (ed) => ed.splitAtPlayhead() });
 registerShortcut({ id: 'zoom-in', repeatable: true, keys: ['=', '+', 'mod+='], description: 'Zoom in', group: 'Timeline', run: (ed) => ed.zoomBy(1.25) });
 registerShortcut({ id: 'zoom-out', repeatable: true, keys: ['-', 'mod+-'], description: 'Zoom out', group: 'Timeline', run: (ed) => ed.zoomBy(1 / 1.25) });

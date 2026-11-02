@@ -5,7 +5,7 @@
 import { ALL_FORMATS, AudioBufferSink, BlobSource, Input } from 'mediabunny';
 import type { Id, Project, TimeMs } from '../../core/types';
 import { buildAudioPlan, type AudioNode } from '../../core/scene';
-import { clipAudioChunks, scheduleVolume, type AudioChunk } from '../audio/clipAudio';
+import { clipAudioChunks, scheduleGain, type AudioChunk } from '../audio/clipAudio';
 import { AUDIO_SAMPLE_RATE } from './renderExport';
 
 interface ClipStream {
@@ -66,7 +66,7 @@ export class AudioMixer {
       const gain = offline.createGain();
       gain.connect(offline.destination);
       const audibleFrom = Math.max(from, node.timelineStart);
-      scheduleVolume(gain.gain, node.clip, node.volume, audibleFrom - node.clip.start, (audibleFrom - from) / 1000);
+      scheduleGain(gain.gain, node, audibleFrom, Math.min(to, node.timelineEnd), (audibleFrom - from) / 1000);
       for (;;) {
         const chunk = stream.pending ?? (await stream.chunks.next()).value;
         if (!chunk) break;

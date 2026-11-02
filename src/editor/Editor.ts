@@ -8,12 +8,13 @@
  * UI components should call Editor methods rather than core commands directly.
  */
 import { shallowRef, type ShallowRef } from 'vue';
-import type { AnimatableProp, Asset, Clip, ClipFilter, Id, Project, TextStyle, TimeMs, Transform, TransitionType } from '../core/types';
+import type { Asset, Clip, ClipFilter, Crop, KeyframeProp, Id, Project, TextStyle, TimeMs, Transform, TransitionType } from '../core/types';
 import * as cmd from '../core/commands';
 import { History } from '../core/history';
 import {
   clipEnd,
   createMediaClip,
+  createAdjustmentClip,
   createShapeClip,
   createSolidClip,
   createStickerClip,
@@ -33,6 +34,8 @@ import { MediaJobs } from '../engine/media/mediaJobs';
 import { needsProxy } from '../engine/media/mediaTasks';
 import { VideoSource } from '../engine/media/sources';
 import { resolveTransform } from '../core/keyframes';
+import { parseCaptions } from '../core/captions';
+import { downloadBlob, exportFrame } from '../engine/export/exporter';
 import { renderScene } from '../engine/render/renderer';
 
 export type SaveStatus = 'saved' | 'dirty' | 'saving' | 'error';
@@ -65,6 +68,18 @@ const PREROLL_MS = 800;
 const PREROLL_CHECK_MS = 200;
 const IDLE_CHECK_MS = 5000;
 const FREEZE_DURATION: TimeMs = 3000;
+const RECORD_COUNTDOWN = 3;
+const RECORD_TIMESLICE = 250;
+/** Keeps recording this long after the stop click, so the last word is not cut off. */
+const RECORD_TAIL = 300;
+
+interface RecordingSession {
+  media: MediaRecorder;
+  stream: MediaStream;
+  chunks: Blob[];
+  at: TimeMs;
+  stopping?: boolean;
+}
 
 export class Editor {
   // ---- reactive state ------------------------------------------------------
@@ -81,6 +96,14 @@ export class Editor {
   readonly snapping = shallowRef(true);
   /** Replay the selected clips (or the whole project) when playback reaches the end. */
   readonly looping = shallowRef(false);
+  /** A microphone recording is running. */
+  readonly recording = shallowRef(false);
+  /** Seconds left before a recording starts; null when not counting down. */
+  readonly recordCountdown = shallowRef<number | null>(null);
+  /** `performance.now()` when the recording started. */
+  readonly recordingSince = shallowRef<number | null>(null);
+  /** Clip being reversed, with progress 0..1. */
+  readonly reversing = shallowRef<{ clipId: Id; progress: number } | null>(null);
   readonly saveStatus = shallowRef<SaveStatus>('saved');
   readonly imports = shallowRef<ImportJob[]>([]);
   readonly previews = shallowRef<Record<Id, AssetPreview>>({});
@@ -115,6 +138,8 @@ export class Editor {
   private resyncTimer: ReturnType<typeof setTimeout> | null = null;
   private idleTimer: ReturnType<typeof setInterval> | null = null;
   private lastPreroll = 0;
+  private recorder: RecordingSession | null = null;
+  private recordCancelled = false;
   /** Separate workers, so a long preview copy never holds up thumbnails and waveforms. */
   private previewJobs = new MediaJobs();
   private proxyJobs = new MediaJobs();
@@ -407,8 +432,12 @@ export class Editor {
   play() {
     if (this.playing.value) return;
     const dur = this.duration;
-    if (dur <= 0) return;
-    if (this.looping.value) {
+    // A recording plays on from wherever it began, even on an empty timeline or past the end.
+    const recording = this.recording.value;
+    if (dur <= 0 && !recording) return;
+    if (recording) {
+      // Stay where the recording began.
+    } else if (this.looping.value) {
       const { start, end } = this.loopRange;
       if (this.time.value < start || this.time.value >= end - 1) this.setTime(start, true);
     } else if (this.time.value >= dur - 1) this.setTime(0, true);
@@ -423,6 +452,12 @@ export class Editor {
       if (!this.playing.value || this.disposed) return;
       const t = this.clockTime();
       const end = this.duration;
+      if (this.recording.value) {
+        this.setTime(t);
+        this.renderNow?.();
+        this.raf = requestAnimationFrame(tick);
+        return;
+      }
       if (this.looping.value && t >= this.loopRange.end) {
         this.seek(this.loopRange.start);
         return;
@@ -649,7 +684,7 @@ export class Editor {
     return cuts.sort((a, b) => distance(a) - distance(b))[0] ?? null;
   }
 
-  /** Put a transition on \`clipId\`'s cut, or find a cut. Keeps the length of one already there. */
+  /** Put a transition on `clipId`'s cut, or find a cut. Keeps the length of one already there. */
   setTransition(type: TransitionType, clipId?: Id): boolean {
     const clip = clipId ? this.project.value.clips[clipId] : this.cutForTransition();
     if (!clip || !clipAfter(this.project.value, clip)) {
@@ -747,6 +782,169 @@ export class Editor {
     if (newId) this.select([newId]);
   }
 
+  /** Set a volume or filter value at the playhead (keys it if animated). */
+  setAnimated(clipId: Id, prop: KeyframeProp, value: number, label: string) {
+    this.apply(label, (p) => cmd.setAnimatedValue(p, clipId, prop, value, this.time.value));
+  }
+
+  setCrop(clipId: Id, crop: Crop | undefined) {
+    this.apply('Crop', (p) => cmd.setCrop(p, clipId, crop, this.time.value));
+  }
+
+  /** Add a marker at the playhead, or remove the one already there. */
+  toggleMarker() {
+    this.apply('Marker', (p) => cmd.toggleMarker(p, this.time.value, this.frameMs / 2));
+  }
+
+  addAdjustment(time = this.time.value): Id {
+    const p = this.project.value;
+    const clip = createAdjustmentClip(p, p.tracks[0].id, time);
+    this.apply('Add adjustment layer', (proj) => cmd.insertClip(proj, clip, { trackId: proj.tracks[0].id, start: time }), [clip.id]);
+    return clip.id;
+  }
+
+  /** Add a subtitle file's cues as text clips on a new track. */
+  async importCaptions(file: File) {
+    const cues = parseCaptions(await file.text());
+    if (!cues.length) {
+      this.toast(`No captions found in "${file.name}"`, 'error');
+      return;
+    }
+    let ids: Id[] = [];
+    this.apply('Import captions', (p) => {
+      const r = cmd.addCaptions(p, cues);
+      ids = r.ids;
+      return r.project;
+    }, []);
+    this.toast(`Added ${ids.length} caption${ids.length === 1 ? '' : 's'}`);
+  }
+
+  /** Save the frame at the playhead as a PNG, at full project resolution. */
+  async saveFrame() {
+    try {
+      const png = await exportFrame(this.project.value, (id) => this.media.getBlob(id), this.time.value);
+      downloadBlob(png, `${this.project.value.name.replace(/[\\/:*?"<>|]+/g, '_') || 'frame'} frame.png`);
+    } catch (e) {
+      this.toast(`Could not save the frame: ${(e as Error).message || e}`, 'error');
+    }
+  }
+
+  /**
+   * Voiceover. The first click opens the microphone and counts down, so the first word is not lost to the
+   * mic waking up. A second click cancels the countdown, or stops the recording a moment later so the
+   * last word is not cut off. The result goes on an audio track where recording began.
+   */
+  async toggleRecording() {
+    if (this.recorder) {
+      if (this.recorder.media.state === 'recording') this.stopRecording(this.recorder);
+      else this.cancelRecording(this.recorder);
+      return;
+    }
+    if (this.recordCountdown.value != null) {
+      this.recordCancelled = true;
+      return;
+    }
+    this.pause();
+    this.recordCancelled = false;
+    this.recordCountdown.value = RECORD_COUNTDOWN;
+    let stream: MediaStream;
+    try {
+      // The raw signal: the browser's noise suppression and gain control pump the level and clip word edges.
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+    } catch {
+      this.recordCountdown.value = null;
+      this.toast('Allow microphone access in your browser to record a voiceover', 'error');
+      return;
+    }
+    for (let n = RECORD_COUNTDOWN; n > 0 && !this.recordCancelled; n--) {
+      this.recordCountdown.value = n;
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+    this.recordCountdown.value = null;
+    if (this.recordCancelled || this.disposed) {
+      for (const t of stream.getTracks()) t.stop();
+      return;
+    }
+    const type = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/webm'].find((t) => MediaRecorder.isTypeSupported(t));
+    const media = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
+    const session: RecordingSession = { media, stream, chunks: [], at: this.time.value };
+    this.recorder = session;
+    media.ondataavailable = (e) => session.chunks.push(e.data);
+    media.onstop = () => void this.finishRecording(session);
+    media.onstart = () => {
+      session.at = this.time.value;
+      this.recording.value = true;
+      this.recordingSince.value = performance.now();
+      // Without echo cancellation the speakers would be recorded too, so the project plays silently.
+      this.audio.context();
+      this.audio.setMasterVolume(0);
+      this.play();
+    };
+    media.start(RECORD_TIMESLICE);
+  }
+
+  private stopRecording(session: RecordingSession) {
+    if (session.stopping) return;
+    session.stopping = true;
+    this.pause();
+    setTimeout(() => {
+      if (session.media.state === 'recording') session.media.stop();
+    }, RECORD_TAIL);
+  }
+
+  private cancelRecording(session: RecordingSession) {
+    session.media.onstop = null;
+    session.media.stop();
+    for (const t of session.stream.getTracks()) t.stop();
+    this.recorder = null;
+    this.endRecordingState();
+  }
+
+  private endRecordingState() {
+    this.recording.value = false;
+    this.recordingSince.value = null;
+    this.audio.setMasterVolume(1);
+  }
+
+  private async finishRecording(session: RecordingSession) {
+    for (const t of session.stream.getTracks()) t.stop();
+    this.recorder = null;
+    this.pause();
+    this.endRecordingState();
+    const type = session.media.mimeType || 'audio/webm';
+    const name = `Voiceover ${new Date().toLocaleTimeString().replace(/:/g, '.')}.${type.includes('mp4') ? 'm4a' : 'webm'}`;
+    const [asset] = await this.importFiles([new File(session.chunks, name, { type: type.split(';')[0] })]);
+    if (asset) this.addAssetToTimeline(asset.id, session.at);
+  }
+
+  /** Play a clip backwards. Makes a reversed copy of the file the first time, then reuses it. */
+  async reverseClip(clipId: Id) {
+    const clip = this.project.value.clips[clipId];
+    if (clip?.type !== 'media' || this.reversing.value) return;
+    const source = this.project.value.assets[clip.assetId];
+    if (!source || (source.kind !== 'video' && source.kind !== 'audio')) return;
+    const existing = source.reverseOf ?? Object.values(this.project.value.assets).find((a) => a.reverseOf === source.id)?.id;
+    if (existing) {
+      this.apply('Reverse', (p) => cmd.reverseClip(p, clipId, existing));
+      return;
+    }
+    const blob = await this.media.getBlob(source.id);
+    if (!blob) return;
+    this.reversing.value = { clipId, progress: 0 };
+    try {
+      const reversed = await this.proxyJobs.run({ kind: 'reverse', blob }, (progress) => (this.reversing.value = { clipId, progress }));
+      if (!reversed) throw new Error('This browser cannot encode the reversed copy');
+      const stem = source.name.replace(/\.[^.]+$/, '');
+      const [asset] = await this.importFiles([new File([reversed], `${stem} (reversed).mp4`, { type: 'video/mp4' })]);
+      if (!asset) return;
+      this.apply('Reverse', (p) => cmd.reverseClip(cmd.addAsset(p, { ...p.assets[asset.id], reverseOf: source.id }), clipId, asset.id));
+    } catch (e) {
+      if (!this.disposed) this.toast(`Could not reverse the clip: ${(e as Error).message || e}`, 'error');
+    } finally {
+      this.reversing.value = null;
+    }
+  }
+
   /** Hold the frame at the playhead as a still inserted into the clip. */
   async freezeFrame(clipId: Id) {
     const clip = this.project.value.clips[clipId];
@@ -786,10 +984,10 @@ export class Editor {
     const sel = new Set(this.selection.value);
     const nodes = buildScene(this.project.value, this.time.value).filter((n) => sel.has(n.clip.id));
     if (!nodes.length) return;
-    this.apply('Nudge', (p) => nodes.reduce((acc, n) => cmd.setTransform(acc, n.clip.id, { x: n.transform.x + dx, y: n.transform.y + dy }, this.time.value), p));
+    this.apply('Nudge', (p) => nodes.reduce((acc, n) => cmd.setTransform(acc, n.clip.id, { x: (n.base ?? n.transform).x + dx, y: (n.base ?? n.transform).y + dy }, this.time.value), p));
   }
 
-  toggleKeyframe(clipId: Id, prop: AnimatableProp) {
+  toggleKeyframe(clipId: Id, prop: KeyframeProp) {
     this.apply('Keyframe', (p) => cmd.toggleKeyframe(p, clipId, prop, this.time.value));
   }
 
@@ -804,7 +1002,7 @@ export class Editor {
   /** Jump the playhead to the previous/next clip edge. */
   jumpToEdge(dir: -1 | 1) {
     const t = this.time.value;
-    const edges = new Set<number>([0]);
+    const edges = new Set<number>([0, ...(this.project.value.markers ?? []).map((m) => m.time)]);
     for (const c of Object.values(this.project.value.clips)) {
       edges.add(c.start);
       edges.add(clipEnd(c));

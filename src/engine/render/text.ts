@@ -1,4 +1,5 @@
 import type { TextStyle } from '../../core/types';
+import type { TextReveal } from '../../core/animations';
 
 type Ctx = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 
@@ -32,8 +33,18 @@ export function wrapText(ctx: Ctx, text: string, maxWidth: number, font: string)
   return lines;
 }
 
+/** How many characters of `lines` show. For words, stops at the end of a whole word. */
+function visibleCharacters(lines: readonly string[], reveal: TextReveal): number {
+  const total = lines.reduce((sum, l) => sum + l.length, 0);
+  if (reveal.mode === 'chars') return Math.floor(total * reveal.amount);
+  const joined = lines.join('');
+  const ends = [...joined.matchAll(/\S+/g)].map((m) => m.index + m[0].length);
+  const shown = Math.floor(ends.length * reveal.amount);
+  return shown ? ends[shown - 1] : 0;
+}
+
 /** Draw text centered vertically in a box of w×h whose center is at (0,0). */
-export function drawText(ctx: Ctx, text: string, s: TextStyle, w: number, h: number) {
+export function drawText(ctx: Ctx, text: string, s: TextStyle, w: number, h: number, reveal?: TextReveal) {
   const font = fontString(s);
   const lines = wrapText(ctx, text, w, font);
   const lineH = s.fontSize * s.lineHeight;
@@ -54,15 +65,27 @@ export function drawText(ctx: Ctx, text: string, s: TextStyle, w: number, h: num
     ctx.shadowColor = s.shadowColor;
     ctx.shadowBlur = s.shadowBlur * Math.hypot(m.a, m.b);
   }
-  for (const line of lines) {
-    if (s.strokeWidth > 0) {
-      ctx.lineJoin = 'round';
-      ctx.lineWidth = s.strokeWidth * 2;
-      ctx.strokeStyle = s.strokeColor;
-      ctx.strokeText(line, x, y);
+  // Laid out for the whole text, so lines never rewrap or shift as more of it appears.
+  let budget = reveal ? visibleCharacters(lines, reveal) : Infinity;
+  for (const full of lines) {
+    const line = full.slice(0, Math.max(0, budget));
+    budget -= full.length;
+    let lineX = x;
+    if (line.length < full.length) {
+      const width = ctx.measureText(full).width;
+      lineX = s.align === 'left' ? x : s.align === 'right' ? x - width : x - width / 2;
+      ctx.textAlign = 'left';
+    } else ctx.textAlign = s.align;
+    if (line) {
+      if (s.strokeWidth > 0) {
+        ctx.lineJoin = 'round';
+        ctx.lineWidth = s.strokeWidth * 2;
+        ctx.strokeStyle = s.strokeColor;
+        ctx.strokeText(line, lineX, y);
+      }
+      ctx.fillStyle = s.color;
+      ctx.fillText(line, lineX, y);
     }
-    ctx.fillStyle = s.color;
-    ctx.fillText(line, x, y);
     y += lineH;
   }
   ctx.shadowBlur = 0;

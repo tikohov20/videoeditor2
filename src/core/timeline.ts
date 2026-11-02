@@ -92,6 +92,7 @@ export function collectSnapTargets(project: Project, playhead: TimeMs, excludeId
     const c = project.clips[id];
     out.push(c.start, clipEnd(c));
   }
+  for (const m of project.markers ?? []) out.push(m.time);
   return out;
 }
 

@@ -193,7 +193,21 @@ index in the `TRANSITION` shader. `VisualClipBase.filter` holds neutral-by-defau
 just values (`FILTER_PRESETS`), and new adjustments go in `ClipFilter`, the `COLOR` shader and
 `FilterSection.vue`.
 
-## 6c. Speed (`engine/audio/`)
+## 6c. Other clip effects
+
+- **Keyframes** are not only for the transform: `KeyframeProp` also covers `volume` and `filter.*`, so
+  split, trim and speed changes treat them all alike. `setAnimatedValue` sets any of them at a time.
+- **Animations** (`core/animations.ts`) are computed per frame in `buildScene`, on top of the stored
+  transform. `SceneNode.base` keeps the transform at rest, and editing always starts from it.
+- **Masks** draw into a layer in `renderer.ts`. A soft edge uses a blurred canvas shadow, because
+  `ctx.filter` is missing from some browsers.
+- **Adjustment layers** are clips that draw nothing: `renderScene` runs what has been drawn so far through
+  the compositor.
+- **Reverse** (`mediaTasks.ts`) bakes a reversed copy as a new asset linked by `reverseOf`. Everything
+  downstream sees an ordinary file.
+- **Backups** (`storage/backup.ts`) are a plain file: header JSON, then the media blobs.
+
+## 6d. Speed (`engine/audio/`)
 
 `MediaClip.speed` is source seconds per timeline second. Everything converting between the two goes
 through `clipSpeed` (`sourceTimeFor`, `buildAudioPlan`, split, trim, `maxClipDuration`, the filmstrip

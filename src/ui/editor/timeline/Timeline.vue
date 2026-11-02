@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import {
-  AudioLines, Blend, Eye, EyeOff, Lock, Magnet, Maximize2, Plus, Scissors, Trash2, Unlock, Volume2, VolumeX, ZoomIn, ZoomOut, Film,
+  AudioLines, Blend, Eye, EyeOff, Flag, Lock, Magnet, Maximize2, Plus, Scissors, Trash2, Unlock, Volume2, VolumeX, ZoomIn, ZoomOut, Film,
 } from '@lucide/vue';
-import { ASSET_DRAG_TYPE, useEditor } from '../context';
+import { ASSET_DRAG_TYPE, TRANSITION_DRAG_TYPE, useEditor } from '../context';
 import { dragExited, pointerDrag } from '../pointerDrag';
 import ClipView from './ClipView.vue';
 import TimeRuler from './TimeRuler.vue';
@@ -13,7 +13,7 @@ import { clipAfter, clipEnd, clipsOnTrack, createMediaClip, projectDuration, tra
 import {
   collectSnapTargets, pxToTime, snapRange, snapTime, snapToFrame, timeToPx, zoomToFit, MAX_ZOOM, MIN_ZOOM,
 } from '../../../core/timeline';
-import type { Clip, Id, Track } from '../../../core/types';
+import type { Clip, Id, Track, TransitionType } from '../../../core/types';
 import { formatKey } from '../../../editor/shortcuts';
 import { vFocus } from '../../components/vFocus';
 
@@ -306,15 +306,51 @@ function onTrim(e: PointerEvent, clip: Clip, edge: 'start' | 'end') {
   });
 }
 
+/** The box being dragged over the lanes, in lane coordinates. */
+const marquee = ref<{ x: number; y: number; w: number; h: number } | null>(null);
+
+function laneY(clientY: number) {
+  const rect = scroller.value!.getBoundingClientRect();
+  return clientY - rect.top - RULER_H + scroller.value!.scrollTop;
+}
+
+/** A click on empty space seeks and selects a gap; a drag selects the clips the box touches. */
 function onLaneDown(e: PointerEvent) {
   if (e.button !== 0) return;
-  if (!(e.shiftKey || e.metaKey || e.ctrlKey)) {
-    editor.select([]);
-    const t = trackAtY(e.clientY);
-    if (t) editor.selectGap(t.id, xToTime(e.clientX));
-  }
-  // Clicking empty space also moves the playhead (like most editors).
-  editor.seek(snapToFrame(xToTime(e.clientX), project.value.settings.fps), true);
+  const additive = e.shiftKey || e.metaKey || e.ctrlKey;
+  const before = additive ? [...editor.selection.value] : [];
+  const startTime = xToTime(e.clientX);
+  const startY = laneY(e.clientY);
+  pointerDrag(e, scroller.value!, {
+    threshold: 4,
+    onMove(ev) {
+      const a = Math.min(startTime, xToTime(ev.clientX));
+      const b = Math.max(startTime, xToTime(ev.clientX));
+      const top = Math.min(startY, laneY(ev.clientY));
+      const bottom = Math.max(startY, laneY(ev.clientY));
+      marquee.value = { x: timeToPx(a, zoom.value), y: top, w: timeToPx(b - a, zoom.value), h: bottom - top };
+      const hit: Id[] = [];
+      let y = 0;
+      for (const t of tracks.value) {
+        const h = laneHeight(t);
+        if (y < bottom && y + h > top) for (const c of clipsByTrack.value.get(t.id) ?? []) if (c.start < b && clipEnd(c) > a) hit.push(c.id);
+        y += h;
+      }
+      editor.select([...new Set([...before, ...hit])]);
+    },
+    onClick() {
+      if (!additive) {
+        editor.select([]);
+        const t = trackAtY(e.clientY);
+        if (t) editor.selectGap(t.id, startTime);
+      }
+      // Clicking empty space also moves the playhead (like most editors).
+      editor.seek(snapToFrame(startTime, project.value.settings.fps), true);
+    },
+    onFinish() {
+      marquee.value = null;
+    },
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -352,8 +388,37 @@ function onLaneMenu(e: MouseEvent) {
 // Drag & drop assets / files from outside
 // ---------------------------------------------------------------------------
 const dropPreview = ref<{ trackId: Id | null; time: number; duration: number | null } | null>(null);
+/** Cut a dragged transition would land on. */
+const dropCut = ref<Id | null>(null);
+const draggingTransition = ref(false);
+const DROP_CUT_PX = 60;
+
+function cutNear(e: DragEvent): Clip | null {
+  const t = trackAtY(e.clientY);
+  const list = t ? cuts.value.get(t.id) ?? [] : [];
+  const x = xToTime(e.clientX);
+  const reach = pxToTime(DROP_CUT_PX, zoom.value);
+  let best: Clip | null = null;
+  let bestDistance = reach;
+  for (const cut of list) {
+    const d = Math.abs(cut.at - x);
+    if (d <= bestDistance) {
+      best = cut.clip;
+      bestDistance = d;
+    }
+  }
+  return best;
+}
+
 function onDragOver(e: DragEvent) {
   const types = e.dataTransfer?.types ?? [];
+  if (types.includes(TRANSITION_DRAG_TYPE)) {
+    draggingTransition.value = true;
+    const cut = cutNear(e);
+    dropCut.value = cut?.id ?? null;
+    if (cut) e.preventDefault();
+    return;
+  }
   if (!types.includes(ASSET_DRAG_TYPE) && !types.includes('Files')) return;
   e.preventDefault();
   const t = trackAtY(e.clientY);
@@ -381,8 +446,20 @@ const dropGhost = computed(() => {
   }
   return null;
 });
+function endTransitionDrag() {
+  draggingTransition.value = false;
+  dropCut.value = null;
+}
+
 async function onDrop(e: DragEvent) {
   e.preventDefault();
+  const transition = e.dataTransfer?.getData(TRANSITION_DRAG_TYPE);
+  if (transition) {
+    const cut = cutNear(e);
+    endTransitionDrag();
+    if (cut) editor.setTransition(transition as TransitionType, cut.id);
+    return;
+  }
   const at = dropPreview.value;
   dropPreview.value = null;
   const snapped = at?.time ?? xToTime(e.clientX);
@@ -428,6 +505,7 @@ const totalLaneHeight = computed(() => tracks.value.reduce((s, t) => s + laneHei
     <div class="toolbar">
       <button class="icon-btn" :title="`Split at playhead (${formatKey('s')})`" data-testid="split" @click="editor.splitAtPlayhead()"><Scissors :size="16" /></button>
       <button class="icon-btn" :disabled="!editor.selection.value.length && !editor.selectedGap.value" :title="`Delete (${formatKey('Delete')})`" @click="editor.deleteSelection()"><Trash2 :size="16" /></button>
+      <button class="icon-btn" :title="`Add or remove a marker (${formatKey('m')})`" data-testid="add-marker" @click="editor.toggleMarker()"><Flag :size="15" /></button>
       <div class="sep" />
       <button class="icon-btn" :class="{ active: editor.snapping.value }" :title="`Snapping ${editor.snapping.value ? 'on' : 'off'} (N, hold Alt to invert)`" @click="editor.snapping.value = !editor.snapping.value">
         <Magnet :size="16" />
@@ -439,7 +517,7 @@ const totalLaneHeight = computed(() => tracks.value.reduce((s, t) => s + laneHei
       <button class="icon-btn" title="Fit timeline" @click="fit"><Maximize2 :size="15" /></button>
     </div>
 
-    <div ref="scroller" class="scroller" :style="{ cursor: dragCursor }" @scroll="onScroll" @wheel="onWheel" @dragover="onDragOver" @dragleave="dragExited($event) && (dropPreview = null)" @drop="onDrop">
+    <div ref="scroller" class="scroller" :style="{ cursor: dragCursor }" @scroll="onScroll" @wheel="onWheel" @dragover="onDragOver" @dragleave="dragExited($event) && ((dropPreview = null), endTransitionDrag())" @drop="onDrop">
       <div class="grid" :style="{ width: contentWidth + HEADER_W + 'px', gridTemplateColumns: `${HEADER_W}px ${contentWidth}px` }">
         <!-- corner -->
         <div class="corner" :style="{ height: RULER_H + 'px' }" />
@@ -497,7 +575,7 @@ const totalLaneHeight = computed(() => tracks.value.reduce((s, t) => s + laneHei
               />
               <button
                 class="cut"
-                :class="{ on: cut.band }"
+                :class="{ on: cut.band, drop: dropCut === cut.clip.id, shown: draggingTransition }"
                 :style="{ transform: `translate(${timeToPx(cut.at, zoom) - 8}px, -50%)` }"
                 :title="cut.band ? 'Edit transition' : 'Add transition'"
                 data-testid="cut"
@@ -530,6 +608,7 @@ const totalLaneHeight = computed(() => tracks.value.reduce((s, t) => s + laneHei
             />
           </div>
           <div v-if="!Object.keys(project.clips).length" class="lane-empty">Drag media here</div>
+          <div v-if="marquee" class="marquee" data-testid="marquee" :style="{ transform: `translate(${marquee.x}px, ${marquee.y}px)`, width: marquee.w + 'px', height: marquee.h + 'px' }" />
           <div v-if="snapLine != null" class="snap-line" :style="{ transform: `translateX(${timeToPx(snapLine, zoom)}px)`, height: totalLaneHeight + 'px' }" />
           <div v-if="dropGhost" class="drop-ghost" data-testid="drop-ghost" :style="{ transform: `translate(${dropGhost.x}px, ${dropGhost.top + 2}px)`, width: dropGhost.w + 'px', height: dropGhost.h + 'px' }" />
           <div v-if="dropPreview" class="drop-line" :style="{ transform: `translateX(${timeToPx(dropPreview.time, zoom)}px)`, height: totalLaneHeight + 'px' }" />
@@ -715,8 +794,25 @@ const totalLaneHeight = computed(() => tracks.value.reduce((s, t) => s + laneHei
   color: var(--text-1);
 }
 .lane:hover .cut,
-.cut.on {
+.cut.on,
+.cut.shown {
   display: grid;
+}
+.cut.drop {
+  transform-origin: center;
+  background: var(--accent);
+  border-color: white;
+  color: white;
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.marquee {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 5;
+  border: 1px solid var(--accent);
+  background: var(--accent-soft);
+  pointer-events: none;
 }
 .cut:hover {
   background: var(--accent);

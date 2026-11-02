@@ -32,8 +32,15 @@ export interface Project {
   assets: Record<Id, Asset>;
   /** Track order: index 0 is the TOP track (drawn last / on top). */
   tracks: Track[];
+  /** Points in time the user marked on the ruler. */
+  markers?: Marker[];
   /** All clips, keyed by id. A clip references its track via `trackId`. */
   clips: Record<Id, Clip>;
+}
+
+export interface Marker {
+  id: Id;
+  time: TimeMs;
 }
 
 export type AssetKind = 'image' | 'gif' | 'video' | 'audio';
@@ -51,6 +58,8 @@ export interface Asset {
   durationMs?: number;
   /** True when a video file also has an audio track. */
   hasAudio?: boolean;
+  /** This file is another asset played backwards. */
+  reverseOf?: Id;
   createdAt: number;
 }
 
@@ -96,7 +105,10 @@ export interface Keyframe {
   easing: Easing;
 }
 
-export type KeyframeMap = Partial<Record<AnimatableProp, Keyframe[]>>;
+/** Everything that can hold keyframes: the transform, a media clip's volume, and filter values. */
+export type KeyframeProp = AnimatableProp | 'volume' | `filter.${FilterProp}`;
+
+export type KeyframeMap = Partial<Record<KeyframeProp, Keyframe[]>>;
 
 export interface ClipBase {
   id: Id;
@@ -119,6 +131,47 @@ export interface VisualClipBase extends ClipBase {
   filter?: ClipFilter;
   /** Blend into the clip that starts where this one ends. Inactive while no clip does. */
   transition?: ClipTransition;
+  /** Share of the source removed from each side (media clips). The box always shows what remains. */
+  crop?: Crop;
+  /** How the clip mixes with what is below it. Absent = normal. */
+  blendMode?: BlendMode;
+  /** Show only part of the clip. */
+  mask?: ClipMask;
+  animIn?: ClipAnimation;
+  animOut?: ClipAnimation;
+}
+
+export interface Crop {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+export type BlendMode =
+  | 'multiply' | 'screen' | 'overlay' | 'darken' | 'lighten' | 'color-dodge' | 'color-burn'
+  | 'hard-light' | 'soft-light' | 'difference' | 'exclusion' | 'hue' | 'saturation' | 'color' | 'luminosity';
+
+export interface ClipMask {
+  shape: ShapeKind;
+  /** Center, as a share of the clip's box: 0.5 is the middle. */
+  x: number;
+  y: number;
+  /** Size, as a share of the clip's box. */
+  width: number;
+  height: number;
+  /** Softness of the edge, in project pixels at scale 1. */
+  feather: number;
+  invert?: boolean;
+}
+
+export type AnimationType =
+  | 'fade' | 'slideUp' | 'slideDown' | 'slideLeft' | 'slideRight' | 'zoomIn' | 'zoomOut' | 'pop' | 'spin' | 'bounce'
+  | 'typewriter' | 'words';
+
+export interface ClipAnimation {
+  type: AnimationType;
+  duration: TimeMs;
 }
 
 /** Colour and blur adjustments. Absent values are neutral. */
@@ -143,7 +196,17 @@ export interface ClipFilter {
   sharpen?: number;
   /** Project pixels. */
   blur?: number;
+  /** Green screen: this colour turns transparent. Absent = off. */
+  keyColor?: string;
+  /** 0..1, how far from `keyColor` still counts as the key. */
+  keySimilarity?: number;
+  /** 0..1, how gradual the edge is. */
+  keySmoothness?: number;
 }
+
+/** The filter values that can animate. */
+export type FilterProp = 'brightness' | 'contrast' | 'saturation' | 'hue' | 'temperature' | 'tint' | 'sepia' | 'vignette' | 'sharpen' | 'blur';
+export const FILTER_PROPS: readonly FilterProp[] = ['brightness', 'contrast', 'saturation', 'hue', 'temperature', 'tint', 'sepia', 'vignette', 'sharpen', 'blur'];
 
 export type TransitionType =
   | 'dissolve' | 'dipBlack' | 'dipWhite' | 'wipeLeft' | 'wipeRight' | 'wipeUp' | 'wipeDown'
@@ -216,5 +279,10 @@ export interface ShapeClip extends VisualClipBase {
   cornerRadius?: number;
 }
 
-export type Clip = MediaClip | TextClip | SolidClip | ShapeClip;
+/** Applies its filter to everything on the tracks below it, for as long as it runs. */
+export interface AdjustmentClip extends VisualClipBase {
+  type: 'adjustment';
+}
+
+export type Clip = MediaClip | TextClip | SolidClip | ShapeClip | AdjustmentClip;
 export type ClipType = Clip['type'];
