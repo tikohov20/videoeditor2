@@ -3,6 +3,8 @@ import { defineConfig } from 'vite';
 import vue from '@vitejs/plugin-vue';
 
 export default defineConfig({
+  // Relative paths, so the build works from any folder: GitHub Pages serves it from /videoeditor2/.
+  base: './',
   plugins: [vue()],
   resolve: {
     alias: { '@': '/src' },
