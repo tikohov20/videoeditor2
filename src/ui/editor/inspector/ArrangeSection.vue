@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {
   AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignStartHorizontal, AlignStartVertical,
-  FlipHorizontal2, FlipVertical2, Maximize, Minimize,
+  Maximize, Minimize, TrianglesCenterlineDashedHorizontal, TrianglesCenterlineDashedVertical,
 } from '@lucide/vue';
 import { useEditor } from '../context';
 import { resolveTransform } from '../../../core/keyframes';
@@ -37,8 +37,8 @@ function scaleToFrame(label: string, pick: (a: number, b: number) => number) {
     <div class="buttons">
       <button class="icon-btn sm" title="Fit inside the frame" data-testid="fit" @click="scaleToFrame('Fit', Math.min)"><Minimize :size="14" /></button>
       <button class="icon-btn sm" title="Fill the frame" data-testid="fill" @click="scaleToFrame('Fill', Math.max)"><Maximize :size="14" /></button>
-      <button class="icon-btn sm" :class="{ active: clip.flipX }" title="Flip horizontally" data-testid="flip-x" @click="editor.updateClip(clip.id, { flipX: !clip.flipX }, 'Flip')"><FlipHorizontal2 :size="14" /></button>
-      <button class="icon-btn sm" :class="{ active: clip.flipY }" title="Flip vertically" data-testid="flip-y" @click="editor.updateClip(clip.id, { flipY: !clip.flipY }, 'Flip')"><FlipVertical2 :size="14" /></button>
+      <button class="icon-btn sm" :class="{ active: clip.flipX }" title="Flip horizontally" data-testid="flip-x" @click="editor.updateClip(clip.id, { flipX: !clip.flipX }, 'Flip')"><TrianglesCenterlineDashedVertical :size="14" /></button>
+      <button class="icon-btn sm" :class="{ active: clip.flipY }" title="Flip vertically" data-testid="flip-y" @click="editor.updateClip(clip.id, { flipY: !clip.flipY }, 'Flip')"><TrianglesCenterlineDashedHorizontal :size="14" /></button>
     </div>
   </div>
 </template>

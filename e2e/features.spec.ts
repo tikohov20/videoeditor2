@@ -217,6 +217,49 @@ test.describe('arrange', () => {
   });
 });
 
+test.describe('flip', () => {
+  /** Share of the blue pixels in a part of the preview, in fractions of its size. */
+  const blueIn = (page: Page, x0: number, y0: number, x1: number, y1: number) =>
+    page.evaluate(
+      ([ax, ay, bx, by]) => {
+        const c = document.querySelector('[data-testid=viewer-canvas]') as HTMLCanvasElement;
+        const w = Math.floor((bx - ax) * c.width);
+        const h = Math.floor((by - ay) * c.height);
+        const d = c.getContext('2d')!.getImageData(Math.floor(ax * c.width), Math.floor(ay * c.height), w, h).data;
+        let blue = 0;
+        for (let i = 0; i < d.length; i += 4) if (d[i + 2] > 180 && d[i] < 140) blue++;
+        return blue / (d.length / 4);
+      },
+      [x0, y0, x1, y1],
+    );
+
+  test('horizontal swaps left and right, vertical swaps top and bottom, and each icon shows its direction', async ({ page }) => {
+    await page.getByRole('tab', { name: 'Elements' }).click();
+    // The arrow points right, so just right of center is its tall head, and just left of center its thin shaft.
+    await page.getByTestId('shape-arrow').click();
+    await page.waitForTimeout(200);
+    const leftEnd = () => blueIn(page, 0.44, 0.3, 0.47, 0.7);
+    const rightEnd = () => blueIn(page, 0.53, 0.3, 0.56, 0.7);
+    expect(await rightEnd()).toBeGreaterThan((await leftEnd()) * 1.5);
+    await page.getByTestId('flip-x').click();
+    await expect.poll(async () => (await leftEnd()) > (await rightEnd()) * 1.5).toBe(true);
+    await page.keyboard.press('Delete');
+
+    await page.getByTestId('shape-triangle').click();
+    await page.waitForTimeout(200);
+    // A triangle points up: narrow at the top, wide at the bottom.
+    const top = () => blueIn(page, 0.3, 0.33, 0.7, 0.43);
+    const bottom = () => blueIn(page, 0.3, 0.57, 0.7, 0.67);
+    expect(await bottom()).toBeGreaterThan((await top()) * 1.5);
+    await page.getByTestId('flip-y').click();
+    await expect.poll(async () => (await top()) > (await bottom()) * 1.5).toBe(true);
+
+    // Left and right triangles for horizontal: the dividing line runs up and down (x = 12), and the reverse.
+    await expect(page.getByTestId('flip-x').locator('path[d="M12 2v2"]')).toHaveCount(1);
+    await expect(page.getByTestId('flip-y').locator('path[d="M4 12H2"]')).toHaveCount(1);
+  });
+});
+
 test.describe('text shadow', () => {
   test('changes the rendered text', async ({ page }) => {
     // Text on top of a picture: a black shadow would not show on the black background.
