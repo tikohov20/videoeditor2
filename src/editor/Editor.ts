@@ -73,6 +73,8 @@ const PREROLL_MS = 800;
 const PREROLL_CHECK_MS = 200;
 const IDLE_CHECK_MS = 5000;
 const FREEZE_DURATION: TimeMs = 3000;
+/** Longest wait for the audio device to wake before playing anyway. */
+const AUDIO_WAKE_MS = 1000;
 const RECORD_COUNTDOWN = 3;
 const RECORD_TIMESLICE = 250;
 /** Keeps recording this long after the stop click, so the last word is not cut off. */
@@ -155,6 +157,8 @@ export class Editor {
   private resyncTimer: ReturnType<typeof setTimeout> | null = null;
   private idleTimer: ReturnType<typeof setInterval> | null = null;
   private lastPreroll = 0;
+  /** Changes on every play and pause, so a play still waiting for the audio device can tell it was cancelled. */
+  private playToken = 0;
   private recorder: RecordingSession | null = null;
   private recordCancelled = false;
   /** Separate workers, so a long preview copy never holds up thumbnails and waveforms. */
@@ -464,10 +468,23 @@ export class Editor {
       if (this.time.value < start || this.time.value >= end - 1) this.setTime(start, true);
     } else if (this.time.value >= dur - 1) this.setTime(0, true);
     const ctx = this.audio.context();
-    if (ctx && ctx.state !== 'running') void ctx.resume();
+    this.playing.value = true;
+    const token = ++this.playToken;
+    // A sleeping audio device (Bluetooth especially) can take a moment to wake. Starting the clock before it
+    // runs would schedule the opening sound in the past, where it is silently skipped.
+    if (ctx && ctx.state !== 'running') {
+      const wake = Promise.race([ctx.resume(), new Promise((r) => setTimeout(r, AUDIO_WAKE_MS))]).catch(() => {});
+      void wake.then(() => {
+        if (this.playing.value && token === this.playToken) this.startClock(ctx);
+      });
+      return;
+    }
+    this.startClock(ctx);
+  }
+
+  private startClock(ctx: AudioContext | null) {
     const ctxStart = ctx ? ctx.currentTime + 0.06 : 0;
     this.clock = { ctx, ctxStart, perfStart: performance.now() + 60, from: this.time.value };
-    this.playing.value = true;
     this.audio.start(this.project.value, this.time.value, ctxStart);
     this.media.startPlayback(buildScene(this.project.value, this.time.value));
     const tick = () => {
@@ -512,6 +529,7 @@ export class Editor {
   }
 
   pause() {
+    this.playToken++;
     if (!this.playing.value) return;
     cancelAnimationFrame(this.raf);
     this.playing.value = false;
@@ -549,7 +567,10 @@ export class Editor {
           const { asset, thumbnail } = await probeFile(file);
           const projectId = this.project.value.id;
           await this.repo.putMedia(projectId, asset.id, file);
-          this.media.addBlob(asset.id, file);
+          // Read media back from storage from now on. A picked File stops being readable when the file on
+          // disk changes or moves, or when a cloud drive evicts it, which silences playback mid-session.
+          const stored = (await this.repo.getMedia(asset.id)) ?? file;
+          this.media.addBlob(asset.id, stored);
           if (thumbnail) {
             await this.repo.putDerived(projectId, derivedKeys.assetThumb(asset.id), thumbnail);
             this.setPreview(asset.id, { thumbUrl: URL.createObjectURL(thumbnail) });
@@ -557,8 +578,8 @@ export class Editor {
           this.apply(`Import ${asset.name}`, (p) => cmd.addAsset(p, asset));
           out.push(asset);
           this.imports.value = this.imports.value.filter((j) => j.id !== job.id);
-          void this.generateTimelinePreviews(asset, file);
-          void this.generateProxy(asset, file);
+          void this.generateTimelinePreviews(asset, stored);
+          void this.generateProxy(asset, stored);
         } catch (e) {
           const msg = e instanceof ImportError ? e.message : `Could not import "${file.name}": ${(e as Error).message || e}`;
           this.imports.value = this.imports.value.map((j) => (j.id === job.id ? { ...j, status: 'error', error: msg } : j));

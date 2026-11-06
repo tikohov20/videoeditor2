@@ -96,7 +96,11 @@ test.describe('ripple mode', () => {
     const f = (await first.boundingBox())!;
     await page.mouse.move(f.x + 40, f.y + 20);
     await page.mouse.down();
-    await page.mouse.move(f.x + 40 + f.width * 0.8, f.y + 20, { steps: 6 });
+    // Not past the middle of the next clip yet: nothing moves, and nothing jumps.
+    await page.mouse.move(f.x + 40 + f.width * 0.3, f.y + 20, { steps: 4 });
+    expect(await order(page)).toEqual([a, b, c]);
+    expect(Math.abs((await first.boundingBox())!.x - f.x)).toBeLessThan(2);
+    await page.mouse.move(f.x + 40 + f.width * 1.2, f.y + 20, { steps: 6 });
     await page.mouse.up();
     expect(await order(page)).toEqual([b, a, c]);
     const rects = await clips(page).evaluateAll((els) => els.map((e) => e.getBoundingClientRect()).map((r) => ({ x: r.x, right: r.right })).sort((p, q) => p.x - q.x));
@@ -213,5 +217,72 @@ test.describe('small touch screens', () => {
     const menu = (await page.getByTestId('timeline-menu').boundingBox())!;
     expect(menu.x + menu.width).toBeLessThanOrEqual(390);
     expect(menu.y + menu.height).toBeLessThanOrEqual(780);
+  });
+});
+
+test.describe('changing the frame size', () => {
+  test('a square video stays centered when the project becomes square', async ({ page }) => {
+    // A square picture fills the height of a 16:9 frame, so it sits in the middle with bars at the sides.
+    await createProject(page);
+    await page.getByRole('tab', { name: 'Elements' }).click();
+    await page.getByTestId('shape-rectangle').click();
+    await page.getByTestId('prop-scale').locator('input').fill('100');
+    await page.getByTestId('prop-scale').locator('input').press('Enter');
+    await page.keyboard.press('Escape');
+    await page.getByTestId('resolution').selectOption({ label: 'Square 1:1' });
+    const offCenter = async () => {
+      const box = (await page.locator('polygon.ghost').first().boundingBox())!;
+      const frame = (await page.getByTestId('viewer-canvas').boundingBox())!;
+      return Math.max(Math.abs(box.x + box.width / 2 - (frame.x + frame.width / 2)), Math.abs(box.y + box.height / 2 - (frame.y + frame.height / 2)));
+    };
+    await expect.poll(offCenter).toBeLessThan(2);
+    const frame = (await page.getByTestId('viewer-canvas').boundingBox())!;
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect.poll(async () => (await page.getByTestId('viewer-canvas').boundingBox())!.width).toBeGreaterThan(frame.width);
+  });
+});
+
+test.describe('sound', () => {
+  test('keeps playing when the picked file stops being readable', async ({ page }) => {
+    // What happens when the original file is changed, moved or evicted by a cloud drive after import.
+    await page.addInitScript(() => {
+      const w = window as unknown as { __output?: AnalyserNode; breakFiles?: boolean };
+      const connect = AudioNode.prototype.connect as (...a: unknown[]) => unknown;
+      AudioNode.prototype.connect = function (this: AudioNode, dest: unknown, ...rest: unknown[]) {
+        if (dest instanceof AudioDestinationNode && !w.__output) {
+          w.__output = this.context.createAnalyser();
+          connect.call(this, w.__output);
+        }
+        return connect.call(this, dest, ...rest);
+      } as typeof AudioNode.prototype.connect;
+      // Only the files the user picked break, not the copies the app keeps in its own storage.
+      const picked = new WeakSet<File>();
+      window.addEventListener('change', (e) => {
+        for (const f of (e.target as HTMLInputElement).files ?? []) picked.add(f);
+      }, true);
+      const slice = Blob.prototype.slice;
+      File.prototype.slice = function (this: File, ...args: Parameters<Blob['slice']>) {
+        if (w.breakFiles && picked.has(this)) throw new DOMException('The requested file could not be read', 'NotReadableError');
+        return slice.apply(this, args);
+      };
+    });
+    await createProject(page);
+    await importFiles(page, ['tone.wav']);
+    await addAsset(page, 'tone.wav');
+    await page.evaluate(() => ((window as unknown as { breakFiles: boolean }).breakFiles = true));
+    await page.keyboard.press('Home');
+    await page.getByTestId('play').click();
+    const level = await page.evaluate(async () => {
+      const an = (window as unknown as { __output: AnalyserNode }).__output;
+      const b = new Float32Array(an.fftSize);
+      let max = 0;
+      for (let i = 0; i < 30; i++) {
+        an.getFloatTimeDomainData(b);
+        max = Math.max(max, Math.sqrt(b.reduce((s, v) => s + v * v, 0) / b.length));
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      return max;
+    });
+    expect(level).toBeGreaterThan(0.05);
   });
 });

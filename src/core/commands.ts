@@ -82,7 +82,34 @@ export function renameProject(project: Project, name: string): Project {
 export function updateSettings(project: Project, patch: Partial<ProjectSettings>): Project {
   const next = { ...project.settings, ...patch };
   if (Object.keys(patch).every((k) => project.settings[k as keyof ProjectSettings] === next[k as keyof ProjectSettings])) return project;
-  return { ...project, settings: next };
+  const resized = next.width !== project.settings.width || next.height !== project.settings.height;
+  return { ...project, settings: next, clips: resized ? recenter(project, next.width, next.height) : project.clips };
+}
+
+/**
+ * Keep everything where it was relative to the middle of the frame when its size changes, so content
+ * stays centered and is cut evenly at the sides. Clips that filled the whole frame (backgrounds,
+ * adjustment layers, placeholders) are resized to fill the new one.
+ */
+function recenter(project: Project, width: number, height: number): Record<Id, Clip> {
+  const { width: oldW, height: oldH } = project.settings;
+  const dx = (width - oldW) / 2;
+  const dy = (height - oldH) / 2;
+  const clips: Record<Id, Clip> = {};
+  for (const [id, clip] of Object.entries(project.clips)) {
+    if (!('transform' in clip)) {
+      clips[id] = clip;
+      continue;
+    }
+    const t = clip.transform;
+    const fillsFrame = (clip.type === 'solid' || clip.type === 'adjustment') && t.scale === 1 && t.width === oldW && t.height === oldH && t.x === oldW / 2 && t.y === oldH / 2;
+    const keyframes = { ...clip.keyframes };
+    if (keyframes.x) keyframes.x = keyframes.x.map((k) => ({ ...k, value: k.value + dx }));
+    if (keyframes.y) keyframes.y = keyframes.y.map((k) => ({ ...k, value: k.value + dy }));
+    const transform = fillsFrame ? { ...t, x: width / 2, y: height / 2, width, height } : { ...t, x: t.x + dx, y: t.y + dy };
+    clips[id] = { ...clip, transform, keyframes } as Clip;
+  }
+  return clips;
 }
 
 // ---------------------------------------------------------------------------
@@ -266,19 +293,24 @@ export function moveClipsNearest(project: Project, ids: readonly Id[], delta: Ti
  * Move a clip by inserting it: everything after its old place closes up, and whatever is at the new
  * place moves over to make room. It lands at a clip boundary of the target track.
  */
-export function rippleMoveClip(project: Project, clipId: Id, time: TimeMs, trackId?: Id): Project {
+export function rippleMoveClip(project: Project, clipId: Id, start: TimeMs, trackId?: Id): Project {
   const clip = project.clips[clipId];
   if (!clip || isClipLocked(project, clip)) return project;
   const target = project.tracks.find((t) => t.id === (trackId ?? clip.trackId));
   if (!target || target.locked || !clipFitsTrack(project, clip, target)) return project;
+  // The clip goes before the first clip whose middle its own middle has not passed. That is judged where
+  // clips are now: on the closed-up track they would sit further left, and a small drag would already
+  // jump past a neighbour.
+  const middle = start + clip.duration / 2;
+  const before = clipsOnTrack(project, target.id).find((c) => c.id !== clipId && middle <= c.start + c.duration / 2);
   const clips = { ...project.clips };
   for (const c of clipsOnTrack(project, clip.trackId)) {
     if (c.id !== clip.id && c.start >= clipEnd(clip) - 0.001) clips[c.id] = { ...c, start: round(c.start - clip.duration) };
   }
   const closed = setClips(project, clips);
   const others = clipsOnTrack(closed, target.id).filter((c) => c.id !== clipId);
-  const next = others.find((c) => time < c.start + c.duration / 2);
-  const at = next ? next.start : others.length ? clipEnd(others[others.length - 1]) : Math.max(0, round(time));
+  const next = before && closed.clips[before.id];
+  const at = next ? next.start : others.length ? clipEnd(others[others.length - 1]) : Math.max(0, round(start));
   const shifted = { ...closed.clips };
   for (const c of others) if (c.start >= at - 0.001) shifted[c.id] = { ...c, start: round(c.start + clip.duration) };
   shifted[clipId] = { ...clip, trackId: target.id, start: at };

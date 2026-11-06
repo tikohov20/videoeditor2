@@ -344,11 +344,16 @@ describe('templates', () => {
 describe('ripple move', () => {
   const three = () => projectWith('image', [{ start: 0, duration: 1000 }, { start: 1000, duration: 2000 }, { start: 3000, duration: 1000 }]);
 
-  it('inserts between clips and closes the old place', () => {
+  it('swaps once the middle passes a neighbour, and not before', () => {
     const { project, clipIds: [a, b, c], trackId } = three();
-    // With `a` lifted out, `b` runs 0-2 s and `c` 2-3 s; 1.5 s is past the middle of `b`.
-    const p = cmd.rippleMoveClip(project, a, 1500);
-    expect(clipsOnTrack(p, trackId).map((x) => [x.id, x.start])).toEqual([[b, 0], [a, 2000], [c, 3000]]);
+    // b's middle is at 2 s, so a (1 s long) passes it when it starts after 1.5 s.
+    expect(clipsOnTrack(cmd.rippleMoveClip(project, a, 1400), trackId).map((x) => x.id)).toEqual([a, b, c]);
+    expect(clipsOnTrack(cmd.rippleMoveClip(project, a, 1600), trackId).map((x) => [x.id, x.start])).toEqual([[b, 0], [a, 2000], [c, 3000]]);
+  });
+
+  it('a small drag changes nothing, however long the clip is', () => {
+    const { project, clipIds: [a, b], trackId } = projectWith('image', [{ start: 0, duration: 5000 }, { start: 5000, duration: 1000 }]);
+    expect(clipsOnTrack(cmd.rippleMoveClip(project, a, 300), trackId).map((x) => [x.id, x.start])).toEqual([[a, 0], [b, 5000]]);
   });
 
   it('moves to the end, and to the start', () => {
@@ -357,12 +362,17 @@ describe('ripple move', () => {
     expect(clipsOnTrack(cmd.rippleMoveClip(project, c, 0), trackId).map((x) => [x.id, x.start])).toEqual([[c, 0], [a, 1000], [b, 2000]]);
   });
 
-  it('crosses tracks, closing behind and opening ahead', () => {
+  it('crosses tracks, closing behind, and lands where dropped on an empty track', () => {
     const { project, clipIds: [a, b, c], trackId } = three();
     const added = cmd.addTrack(project, 'visual', 0);
-    const onOther = cmd.rippleMoveClip(added.project, b, 0, added.trackId);
-    expect(clipsOnTrack(onOther, added.trackId).map((x) => x.id)).toEqual([b]);
+    const onOther = cmd.rippleMoveClip(added.project, b, 700, added.trackId);
+    expect(clipsOnTrack(onOther, added.trackId).map((x) => [x.id, x.start])).toEqual([[b, 700]]);
     expect(clipsOnTrack(onOther, trackId).map((x) => [x.id, x.start])).toEqual([[a, 0], [c, 1000]]);
+  });
+
+  it('a clip alone on its track stays where it is dragged to', () => {
+    const { project, clipIds: [a], trackId } = projectWith('image', [{ start: 2000, duration: 1000 }]);
+    expect(clipsOnTrack(cmd.rippleMoveClip(project, a, 2100), trackId)[0].start).toBe(2100);
   });
 
   it('refuses locked tracks and the wrong kind', () => {
@@ -371,6 +381,32 @@ describe('ripple move', () => {
     expect(cmd.rippleMoveClip(audio.project, a, 0, audio.trackId)).toBe(audio.project);
     const locked = cmd.updateTrack(project, trackId, { locked: true });
     expect(cmd.rippleMoveClip(locked, a, 0)).toBe(locked);
+  });
+});
+
+describe('changing the frame size', () => {
+  it('keeps content centered, cutting evenly at the sides', () => {
+    const { project, clipIds: [id] } = projectWith('image', [{ start: 0 }]);
+    const placed = cmd.updateClip(project, id, { transform: { ...project.clips[id].transform, width: 1080, height: 1080, scale: 1, x: 960, y: 540 } } as never);
+    const t = (cmd.updateSettings(placed, { width: 1080, height: 1080 }).clips[id] as MediaClip).transform;
+    expect([t.x, t.y, t.width * t.scale]).toEqual([540, 540, 1080]);
+  });
+
+  it('moves keyframed positions too, and keeps full-frame layers full-frame', () => {
+    const project = createProject('F');
+    const trackId = project.tracks[0].id;
+    const bg = createAdjustmentClip(project, trackId, 0);
+    const text = { ...createTextClip(project, trackId, 6000, 'x'), keyframes: { x: [{ time: 0, value: 100, easing: 'linear' as const }] } };
+    let p = cmd.insertClip(cmd.insertClip(project, bg, { trackId }), text, { trackId, start: 6000 });
+    p = cmd.updateSettings(p, { width: 1080, height: 1920 });
+    expect(p.clips[bg.id]).toMatchObject({ transform: { x: 540, y: 960, width: 1080, height: 1920 } });
+    expect((p.clips[text.id] as typeof text).keyframes.x[0].value).toBe(100 - 420);
+    expect((p.clips[text.id] as typeof text).transform.y).toBe(540 + 420);
+  });
+
+  it('changes nothing else', () => {
+    const project = createProject('F');
+    expect(cmd.updateSettings(project, { fps: 25 }).clips).toBe(project.clips);
   });
 });
 

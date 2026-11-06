@@ -24,17 +24,25 @@ export class AudioPreview {
   private inputs = new Map<Id, Promise<InputEntry | null>>();
   private nodes = new Set<AudioScheduledSourceNode>();
   private generation = 0;
+  /** Sound is meant to be playing. */
+  private wanted = false;
+  private project: Project | null = null;
 
   constructor(private readonly getBlob: (assetId: Id) => Promise<Blob | null>) {}
 
   /** Lazily create the AudioContext (must happen during a user gesture to be allowed to start). */
   context(): AudioContext | null {
-    if (this.ctx) return this.ctx;
+    if (this.ctx && this.ctx.state !== 'closed') return this.ctx;
     const Ctor = globalThis.AudioContext ?? (globalThis as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!Ctor) return null;
     this.ctx = new Ctor({ latencyHint: 'interactive' });
     this.master = this.ctx.createGain();
     this.master.connect(this.ctx.destination);
+    // An output device change or system interruption can suspend the context mid-playback; wake it again.
+    const ctx = this.ctx;
+    ctx.onstatechange = () => {
+      if (this.wanted && ctx.state !== 'running' && ctx.state !== 'closed') void ctx.resume().catch(() => {});
+    };
     return this.ctx;
   }
 
@@ -54,6 +62,8 @@ export class AudioPreview {
         return { input, sink: new AudioBufferSink(track), first: await track.getFirstTimestamp() };
       })().catch((e) => {
         console.warn('[AudioPreview] cannot open audio', e);
+        // Not remembered: the next play tries again.
+        if (this.inputs.get(assetId) === p) this.inputs.delete(assetId);
         return null;
       });
       this.inputs.set(assetId, p);
@@ -69,11 +79,20 @@ export class AudioPreview {
     this.stop();
     const ctx = this.context();
     if (!ctx || !this.master) return;
+    this.wanted = true;
+    this.project = project;
     const gen = ++this.generation;
     for (const node of buildAudioPlan(project, from)) void this.playNode(node, from, ctxStart, gen);
   }
 
-  private async playNode(node: AudioNode, from: TimeMs, ctxStart: number, gen: number) {
+  /** Drop an asset's open file so it is opened afresh next time. */
+  private forget(assetId: Id) {
+    const p = this.inputs.get(assetId);
+    this.inputs.delete(assetId);
+    void p?.then((e) => e?.input.dispose()).catch(() => {});
+  }
+
+  private async playNode(node: AudioNode, from: TimeMs, ctxStart: number, gen: number, retried = false) {
     const ctx = this.ctx!;
     const e = await this.entry(node.asset.id);
     if (!e?.sink || gen !== this.generation) return;
@@ -116,12 +135,20 @@ export class AudioPreview {
       }
     } catch (err) {
       console.warn('[AudioPreview] decode error', err);
+      // Reading the file failed part way: open it again and carry on from where playback is now, once.
+      this.forget(node.asset.id);
+      if (!retried && gen === this.generation && this.project) {
+        const now = from + (ctx.currentTime - ctxStart) * 1000;
+        const again = buildAudioPlan(this.project, Math.max(now, node.timelineStart)).find((n) => n.clip.id === node.clip.id);
+        if (again) void this.playNode(again, from, ctxStart, gen, true);
+      }
     } finally {
       void it.return(undefined).catch(() => {});
     }
   }
 
   stop() {
+    this.wanted = false;
     this.generation++;
     for (const n of this.nodes) {
       try {

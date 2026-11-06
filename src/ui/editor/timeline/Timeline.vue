@@ -329,8 +329,8 @@ function onClipDown(e: PointerEvent, clip: Clip) {
       } else if (editor.rippleMode.value) {
         const over = trackAtY(ev.clientY);
         // The clip's own middle decides its place, and a blocked track falls back to its own.
-        const moved = cmd.rippleMoveClip(dragBase, startClip.id, start + startClip.duration / 2, over?.id);
-        const result = moved === dragBase ? cmd.rippleMoveClip(dragBase, startClip.id, start + startClip.duration / 2) : moved;
+        const moved = cmd.rippleMoveClip(dragBase, startClip.id, start, over?.id);
+        const result = moved === dragBase ? cmd.rippleMoveClip(dragBase, startClip.id, start) : moved;
         editor.apply('Move clip', () => result);
       } else {
         editor.apply('Move clip', (p) => moveSingle(p, start, ev));
