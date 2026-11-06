@@ -9,6 +9,7 @@ import { ALL_FORMATS, AudioBufferSink, BlobSource, Input } from 'mediabunny';
 import type { Id, Project, TimeMs } from '../../core/types';
 import { buildAudioPlan, type AudioNode } from '../../core/scene';
 import { clipAudioChunks, scheduleGain } from './clipAudio';
+import { canDecodeTrack, decodeAdvice, describeError } from '../media/codecs';
 
 const LOOKAHEAD_S = 1.5;
 
@@ -28,7 +29,14 @@ export class AudioPreview {
   private wanted = false;
   private project: Project | null = null;
 
+  /** Called when an asset's sound cannot play, with the reason. */
+  onProblem: ((assetId: Id, reason: string) => void) | null = null;
+
   constructor(private readonly getBlob: (assetId: Id) => Promise<Blob | null>) {}
+
+  private report(assetId: Id, reason: string) {
+    this.onProblem?.(assetId, reason);
+  }
 
   /** Lazily create the AudioContext (must happen during a user gesture to be allowed to start). */
   context(): AudioContext | null {
@@ -58,10 +66,15 @@ export class AudioPreview {
         if (!blob) return null;
         const input = new Input({ source: new BlobSource(blob), formats: ALL_FORMATS });
         const track = await input.getPrimaryAudioTrack();
-        if (!track || !(await track.canDecode())) return { input, sink: null, first: 0 };
+        if (!track) return { input, sink: null, first: 0 };
+        if (!(await canDecodeTrack(track))) {
+          this.report(assetId, decodeAdvice('audio', track.codec));
+          return { input, sink: null, first: 0 };
+        }
         return { input, sink: new AudioBufferSink(track), first: await track.getFirstTimestamp() };
       })().catch((e) => {
         console.warn('[AudioPreview] cannot open audio', e);
+        this.report(assetId, describeError(e));
         // Not remembered: the next play tries again.
         if (this.inputs.get(assetId) === p) this.inputs.delete(assetId);
         return null;
@@ -137,6 +150,7 @@ export class AudioPreview {
       console.warn('[AudioPreview] decode error', err);
       // Reading the file failed part way: open it again and carry on from where playback is now, once.
       this.forget(node.asset.id);
+      if (retried) this.report(node.asset.id, describeError(err));
       if (!retried && gen === this.generation && this.project) {
         const now = from + (ctx.currentTime - ctxStart) * 1000;
         const again = buildAudioPlan(this.project, Math.max(now, node.timelineStart)).find((n) => n.clip.id === node.clip.id);

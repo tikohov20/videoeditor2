@@ -20,7 +20,10 @@ Built with Vue 3 + TypeScript, WebCodecs (via [mediabunny](https://mediabunny.de
   lowering music under speech and beat markers. Models run on your device and download once, when first used.
 - **Workflow** — templates, ripple mode, moving selections across tracks, crop handles on the preview,
   exports that keep running while you edit, and a layout for phones and tablets.
-- **Output** — video, audio only, animated GIF, single PNG frames, and `.vproj` project backups.
+- **Formats** — ProRes and Dolby Digital sound through optional decoders, clear messages when a file or its sound
+  can't be played and why, and screen and camera recording.
+- **Output** — video (copied without re-encoding when possible), transparent WebM, audio as M4A, MP3, FLAC or WAV,
+  animated GIF, PNG frames, subtitle tracks and SRT/VTT files, and `.vproj` project backups.
 - **Timeline** — multiple video and audio tracks, drag clips (also across tracks), trim edges,
   split (`S`), ripple delete, duplicate, copy/paste, snapping to clip edges and the playhead,
   zoom (`Ctrl/⌘ + wheel`), track hide / mute / lock.

@@ -4,10 +4,11 @@
  *
  * To support a new file type: add a detector to `detectKind` and a branch to `probeFile`.
  */
-import { ALL_FORMATS, AudioSampleSink, BlobSource, CanvasSink, Input } from 'mediabunny';
+import { ALL_FORMATS, AudioSampleSink, BlobSource, CanvasSink, EncodedPacketSink, Input } from 'mediabunny';
 import type { Asset, AssetKind } from '../../core/types';
 import { createId } from '../../core/project';
 import { readGifInfo } from './sources';
+import { canDecodeTrack, decodeAdvice, describeError } from './codecs';
 
 export class ImportError extends Error {}
 
@@ -51,6 +52,8 @@ export async function makeThumbnail(src: CanvasImageSource, w: number, h: number
 export interface ProbeResult {
   asset: Asset;
   thumbnail: Blob | null;
+  /** Something the user should know, though the file did import. */
+  warning?: string;
 }
 
 /** Read metadata and make a thumbnail. Throws ImportError with a user-friendly message. */
@@ -84,7 +87,7 @@ export async function probeFile(file: File): Promise<ProbeResult> {
     return await probeAv(file, base, kind);
   } catch (e) {
     if (e instanceof ImportError) throw e;
-    throw new ImportError(`Could not read "${file.name}": ${(e as Error).message || e}`);
+    throw new ImportError(`Could not import "${file.name}": ${describeError(e)}`);
   }
 }
 
@@ -95,21 +98,29 @@ async function probeAv(file: File, base: Omit<Asset, 'kind'> & { kind: AssetKind
     const audio = await input.getPrimaryAudioTrack();
     const durationMs = Math.round((await input.computeDuration()) * 1000);
     if (video && kind !== 'audio') {
-      if (!(await video.canDecode())) throw new ImportError(`This browser cannot decode the ${video.codec ?? 'unknown'} video in "${file.name}".`);
+      if (!(await canDecodeTrack(video))) throw new ImportError(`Can't import "${file.name}". ${decodeAdvice('video', video.codec)}`);
       const width = video.displayWidth;
       const height = video.displayHeight;
       const sink = new CanvasSink(video, { width: Math.min(THUMB_SIZE * 2, width), fit: 'contain' });
       const first = await video.getFirstTimestamp();
       const frame = await sink.getCanvas(first + Math.min(1, durationMs / 1000 / 10));
       const thumbnail = frame ? await makeThumbnail(frame.canvas, frame.canvas.width, frame.canvas.height) : null;
-      const hasAudio = !!audio && (await audio.canDecode());
-      return { asset: { ...base, kind: 'video', width, height, durationMs, hasAudio }, thumbnail };
+      const hasAudio = !!audio && (await canDecodeTrack(audio));
+      const warnings: string[] = [];
+      if (audio && !hasAudio) warnings.push(`"${file.name}" was imported without its sound. ${decodeAdvice('audio', audio.codec)}`);
+      const hdr = await video.hasHighDynamicRange().catch(() => false);
+      if (hdr) warnings.push(`"${file.name}" is HDR video. The editor works in standard range, so its colours may look washed out or dull, in the preview and in exports.`);
+      const frameRate = await video
+        .computePacketStats(120)
+        .then((s) => Math.round(s.averagePacketRate * 100) / 100)
+        .catch(() => undefined);
+      return { asset: { ...base, kind: 'video', width, height, durationMs, hasAudio, hdr: hdr || undefined, frameRate }, thumbnail, warning: warnings.join(' ') || undefined };
     }
     if (audio) {
-      if (!(await audio.canDecode())) throw new ImportError(`This browser cannot decode the ${audio.codec ?? 'unknown'} audio in "${file.name}".`);
+      if (!(await canDecodeTrack(audio))) throw new ImportError(`Can't import "${file.name}". ${decodeAdvice('audio', audio.codec)}`);
       return { asset: { ...base, kind: 'audio', durationMs }, thumbnail: null };
     }
-    throw new ImportError(`"${file.name}" has no playable video or audio track.`);
+    throw new ImportError(`"${file.name}" has no video or sound in it that can be played.`);
   } finally {
     input.dispose();
   }
@@ -129,6 +140,10 @@ export interface Filmstrip {
   interval: number;
 }
 
+/**
+ * Timeline thumbnails. Each tile shows the keyframe at or before its time: keyframes decode on their
+ * own, which on long videos is many times faster than decoding up to an exact frame.
+ */
 export async function generateFilmstrip(blob: Blob, durationMs: number, tileHeight = 48, maxTiles = 60): Promise<Filmstrip | null> {
   const input = new Input({ source: new BlobSource(blob), formats: ALL_FORMATS });
   try {
@@ -142,8 +157,10 @@ export async function generateFilmstrip(blob: Blob, durationMs: number, tileHeig
     const canvas = new OffscreenCanvas(tileWidth * count, tileHeight);
     const ctx = canvas.getContext('2d')!;
     const times = Array.from({ length: count }, (_, i) => first + (i * interval + interval / 2) / 1000);
+    const packets = new EncodedPacketSink(track);
+    const keyTimes = await Promise.all(times.map(async (t) => (await packets.getKeyPacket(t))?.timestamp ?? t));
     let i = 0;
-    for await (const c of sink.canvasesAtTimestamps(times)) {
+    for await (const c of sink.canvasesAtTimestamps(keyTimes)) {
       if (c) ctx.drawImage(c.canvas, i * tileWidth, 0, tileWidth, tileHeight);
       i++;
     }
@@ -164,7 +181,7 @@ export async function generatePeaks(blob: Blob): Promise<Float32Array | null> {
   const input = new Input({ source: new BlobSource(blob), formats: ALL_FORMATS });
   try {
     const track = await input.getPrimaryAudioTrack();
-    if (!track || !(await track.canDecode())) return null;
+    if (!track || !(await canDecodeTrack(track))) return null;
     const duration = await input.computeDuration();
     const first = await track.getFirstTimestamp();
     const peaks = new Float32Array(Math.ceil(duration * PEAKS_PER_SECOND) + 1);

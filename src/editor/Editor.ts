@@ -33,6 +33,8 @@ import { ProjectRepository, derivedKeys } from '../storage/projectRepository';
 import { MediaManager } from '../engine/media/mediaManager';
 import { AudioPreview } from '../engine/audio/audioPreview';
 import { ImportError, PEAKS_PER_SECOND, probeFile, type Filmstrip } from '../engine/media/importer';
+import { describeError } from '../engine/media/codecs';
+import { Capture, CaptureError, openCaptureStream, type CaptureKind } from '../engine/media/capture';
 import { MediaJobs } from '../engine/media/mediaJobs';
 import { needsProxy } from '../engine/media/mediaTasks';
 import { VideoSource } from '../engine/media/sources';
@@ -75,15 +77,14 @@ const IDLE_CHECK_MS = 5000;
 const FREEZE_DURATION: TimeMs = 3000;
 /** Longest wait for the audio device to wake before playing anyway. */
 const AUDIO_WAKE_MS = 1000;
+/** Frame rates a project can match an imported video to (29.97 counts as 30, and so on). */
+const STANDARD_FRAME_RATES = [24, 25, 30, 50, 60];
 const RECORD_COUNTDOWN = 3;
-const RECORD_TIMESLICE = 250;
 /** Keeps recording this long after the stop click, so the last word is not cut off. */
 const RECORD_TAIL = 300;
 
 interface RecordingSession {
-  media: MediaRecorder;
-  stream: MediaStream;
-  chunks: Blob[];
+  capture: Capture;
   at: TimeMs;
   stopping?: boolean;
 }
@@ -103,8 +104,10 @@ export class Editor {
   readonly snapping = shallowRef(true);
   /** Replay the selected clips (or the whole project) when playback reaches the end. */
   readonly looping = shallowRef(false);
-  /** A microphone recording is running. */
+  /** A recording is running. */
   readonly recording = shallowRef(false);
+  /** What is being recorded. */
+  readonly recordingKind = shallowRef<CaptureKind | null>(null);
   /** Seconds left before a recording starts; null when not counting down. */
   readonly recordCountdown = shallowRef<number | null>(null);
   /** `performance.now()` when the recording started. */
@@ -135,7 +138,11 @@ export class Editor {
   /** Bumped on every history change so undo/redo labels stay reactive. */
   private readonly historyVersion = shallowRef(0);
   /** Transient message shown to the user (toast). */
-  readonly notice = shallowRef<{ id: number; text: string; kind: 'info' | 'error' } | null>(null);
+  readonly notice = shallowRef<{ id: number; text: string; kind: 'info' | 'warning' | 'error' } | null>(null);
+  /** Why an asset's sound cannot play, per asset. */
+  readonly audioProblems = shallowRef<Record<Id, string>>({});
+  /** Why sound cannot play at all, such as a blocked audio device. */
+  readonly soundBlocked = shallowRef<string | null>(null);
 
   readonly media: MediaManager;
   readonly audio: AudioPreview;
@@ -176,6 +183,13 @@ export class Editor {
       this.mediaVersion.value++;
     };
     this.audio = new AudioPreview((id) => this.media.getBlob(id));
+    // Each problem is said once, and stays visible in the clip's Audio section.
+    this.audio.onProblem = (assetId, reason) => {
+      if (this.audioProblems.value[assetId] === reason) return;
+      this.audioProblems.value = { ...this.audioProblems.value, [assetId]: reason };
+      const name = this.project.value.assets[assetId]?.name ?? 'A clip';
+      this.toast(`The sound of "${name}" can't play. ${reason}`, 'warning');
+    };
     void this.loadPreviews();
     if (typeof window !== 'undefined') this.idleTimer = setInterval(() => this.releaseIdleDecoders(), IDLE_CHECK_MS);
   }
@@ -472,14 +486,30 @@ export class Editor {
     const token = ++this.playToken;
     // A sleeping audio device (Bluetooth especially) can take a moment to wake. Starting the clock before it
     // runs would schedule the opening sound in the past, where it is silently skipped.
+    if (!ctx) this.reportSound('This browser cannot play sound (Web Audio is not available).');
     if (ctx && ctx.state !== 'running') {
       const wake = Promise.race([ctx.resume(), new Promise((r) => setTimeout(r, AUDIO_WAKE_MS))]).catch(() => {});
       void wake.then(() => {
-        if (this.playing.value && token === this.playToken) this.startClock(ctx);
+        if (!this.playing.value || token !== this.playToken) return;
+        if (ctx.state !== 'running') {
+          this.reportSound(
+            ctx.state === 'suspended'
+              ? 'The browser has not allowed sound to start. Click play again, and check the site is not muted in the browser.'
+              : 'The audio device is not available. Check that speakers or headphones are connected, then press play again.',
+          );
+        } else this.soundBlocked.value = null;
+        this.startClock(ctx);
       });
       return;
     }
+    this.soundBlocked.value = null;
     this.startClock(ctx);
+  }
+
+  private reportSound(reason: string) {
+    if (this.soundBlocked.value === reason) return;
+    this.soundBlocked.value = reason;
+    this.toast(`No sound: ${reason}`, 'warning');
   }
 
   private startClock(ctx: AudioContext | null) {
@@ -564,7 +594,7 @@ export class Editor {
         const job: ImportJob = { id: Math.random().toString(36).slice(2), name: file.name, status: 'importing' };
         this.imports.value = [...this.imports.value, job];
         try {
-          const { asset, thumbnail } = await probeFile(file);
+          const { asset, thumbnail, warning } = await probeFile(file);
           const projectId = this.project.value.id;
           await this.repo.putMedia(projectId, asset.id, file);
           // Read media back from storage from now on. A picked File stops being readable when the file on
@@ -577,11 +607,13 @@ export class Editor {
           }
           this.apply(`Import ${asset.name}`, (p) => cmd.addAsset(p, asset));
           out.push(asset);
+          if (warning) this.toast(warning, 'warning');
+          this.matchFrameRate(asset);
           this.imports.value = this.imports.value.filter((j) => j.id !== job.id);
           void this.generateTimelinePreviews(asset, stored);
           void this.generateProxy(asset, stored);
         } catch (e) {
-          const msg = e instanceof ImportError ? e.message : `Could not import "${file.name}": ${(e as Error).message || e}`;
+          const msg = e instanceof ImportError ? e.message : `Could not import "${file.name}": ${describeError(e)}`;
           this.imports.value = this.imports.value.map((j) => (j.id === job.id ? { ...j, status: 'error', error: msg } : j));
           this.toast(msg, 'error');
           setTimeout(() => (this.imports.value = this.imports.value.filter((j) => j.id !== job.id)), 6000);
@@ -589,6 +621,17 @@ export class Editor {
       }),
     );
     return out;
+  }
+
+  /** The first video of an empty project sets its frame rate, so its motion stays smooth. */
+  private matchFrameRate(asset: Asset) {
+    const p = this.project.value;
+    if (asset.kind !== 'video' || !asset.frameRate || Object.keys(p.clips).length) return;
+    if (Object.values(p.assets).some((a) => a.id !== asset.id && a.kind === 'video')) return;
+    const fps = STANDARD_FRAME_RATES.find((f) => Math.abs(f - asset.frameRate!) / f < 0.03);
+    if (!fps || fps === p.settings.fps) return;
+    this.apply('Frame rate', (proj) => cmd.updateSettings(proj, { fps }));
+    this.toast(`Project frame rate set to ${fps} fps, to match "${asset.name}"`);
   }
 
   private setPreview(assetId: Id, patch: AssetPreview) {
@@ -1130,14 +1173,15 @@ export class Editor {
   }
 
   /**
-   * Voiceover. The first click opens the microphone and counts down, so the first word is not lost to the
-   * mic waking up. A second click cancels the countdown, or stops the recording a moment later so the
-   * last word is not cut off. The result goes on an audio track where recording began.
+   * Record into the project: a voiceover from the microphone, the camera, or the screen. Voiceovers count
+   * down first, so the first word is not lost to the microphone waking up, and play the project silently
+   * meanwhile; without echo cancellation the speakers would be recorded too. A second click cancels the
+   * countdown, or stops a moment later so the last word is not cut off. The recording lands on the
+   * timeline where it began.
    */
-  async toggleRecording() {
+  async toggleRecording(kind: CaptureKind = 'voice') {
     if (this.recorder) {
-      if (this.recorder.media.state === 'recording') this.stopRecording(this.recorder);
-      else this.cancelRecording(this.recorder);
+      this.stopRecording(this.recorder);
       return;
     }
     if (this.recordCountdown.value != null) {
@@ -1146,17 +1190,17 @@ export class Editor {
     }
     this.pause();
     this.recordCancelled = false;
-    this.recordCountdown.value = RECORD_COUNTDOWN;
+    const countdown = kind === 'voice';
+    if (countdown) this.recordCountdown.value = RECORD_COUNTDOWN;
     let stream: MediaStream;
     try {
-      // The raw signal: the browser's noise suppression and gain control pump the level and clip word edges.
-      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
-    } catch {
+      stream = await openCaptureStream(kind);
+    } catch (e) {
       this.recordCountdown.value = null;
-      this.toast('Allow microphone access in your browser to record a voiceover', 'error');
+      this.toast(e instanceof CaptureError ? e.message : describeError(e), 'error');
       return;
     }
-    for (let n = RECORD_COUNTDOWN; n > 0 && !this.recordCancelled; n--) {
+    for (let n = RECORD_COUNTDOWN; countdown && n > 0 && !this.recordCancelled; n--) {
       this.recordCountdown.value = n;
       await new Promise((r) => setTimeout(r, 1000));
     }
@@ -1165,55 +1209,61 @@ export class Editor {
       for (const t of stream.getTracks()) t.stop();
       return;
     }
-    const type = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/webm'].find((t) => MediaRecorder.isTypeSupported(t));
-    const media = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
-    const session: RecordingSession = { media, stream, chunks: [], at: this.time.value };
+    let capture: Capture;
+    try {
+      capture = await Capture.start(kind, stream);
+    } catch (e) {
+      for (const t of stream.getTracks()) t.stop();
+      this.toast(e instanceof CaptureError ? e.message : `Could not start recording. ${describeError(e)}`, 'error');
+      return;
+    }
+    const session: RecordingSession = { capture, at: this.time.value };
     this.recorder = session;
-    media.ondataavailable = (e) => session.chunks.push(e.data);
-    media.onstop = () => void this.finishRecording(session);
-    media.onstart = () => {
-      session.at = this.time.value;
-      this.recording.value = true;
-      this.recordingSince.value = performance.now();
-      // Without echo cancellation the speakers would be recorded too, so the project plays silently.
+    this.recordingKind.value = kind;
+    this.recording.value = true;
+    this.recordingSince.value = performance.now();
+    capture.onEnded(() => this.stopRecording(session));
+    capture.failed.catch((e) => {
+      if (this.recorder !== session) return;
+      this.recorder = null;
+      this.endRecordingState();
+      capture.cancel();
+      this.toast((e as Error).message, 'error');
+    });
+    if (kind === 'voice') {
       this.audio.context();
       this.audio.setMasterVolume(0);
       this.play();
-    };
-    media.start(RECORD_TIMESLICE);
+    }
   }
 
   private stopRecording(session: RecordingSession) {
-    if (session.stopping) return;
+    if (session.stopping || this.recorder !== session) return;
     session.stopping = true;
     this.pause();
-    setTimeout(() => {
-      if (session.media.state === 'recording') session.media.stop();
-    }, RECORD_TAIL);
-  }
-
-  private cancelRecording(session: RecordingSession) {
-    session.media.onstop = null;
-    session.media.stop();
-    for (const t of session.stream.getTracks()) t.stop();
-    this.recorder = null;
-    this.endRecordingState();
+    setTimeout(() => void this.finishRecording(session), session.capture.kind === 'voice' ? RECORD_TAIL : 0);
   }
 
   private endRecordingState() {
     this.recording.value = false;
     this.recordingSince.value = null;
+    this.recordingKind.value = null;
     this.audio.setMasterVolume(1);
   }
 
   private async finishRecording(session: RecordingSession) {
-    for (const t of session.stream.getTracks()) t.stop();
     this.recorder = null;
     this.pause();
     this.endRecordingState();
-    const type = session.media.mimeType || 'audio/webm';
-    const name = `Voiceover ${new Date().toLocaleTimeString().replace(/:/g, '.')}.${type.includes('mp4') ? 'm4a' : 'webm'}`;
-    const [asset] = await this.importFiles([new File(session.chunks, name, { type: type.split(';')[0] })]);
+    const label = { voice: 'Voiceover', camera: 'Camera', screen: 'Screen recording' }[session.capture.kind];
+    let file: File;
+    try {
+      file = await session.capture.stop(`${label} ${new Date().toLocaleTimeString().replace(/:/g, '.')}`);
+    } catch (e) {
+      this.toast(`The recording could not be saved. ${describeError(e)}`, 'error');
+      return;
+    }
+    const [asset] = await this.importFiles([file]);
     if (asset) this.addAssetToTimeline(asset.id, session.at);
   }
 
@@ -1316,7 +1366,7 @@ export class Editor {
   // Misc
   // ==========================================================================
 
-  toast(text: string, kind: 'info' | 'error' = 'info') {
+  toast(text: string, kind: 'info' | 'warning' | 'error' = 'info') {
     this.notice.value = { id: Date.now() + Math.random(), text, kind };
   }
 

@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from 'vue';
+import { planFastExport } from '../../engine/export/fastExport';
+import { captionCues } from '../../core/subtitles';
 import { cancelExport, dismissExport, downloadResult, exportDialogOpen, exportJob, isExporting, jobFileName, startExport } from '../exportJob';
 import { CheckCircle2, Download } from '@lucide/vue';
 import Modal from '../components/Modal.vue';
 import { useEditor } from './context';
-import { GIF_MAX_SIDE, chooseCodecs, exportSupported, type ExportFile, type ExportQuality } from '../../engine/export/exporter';
+import { AUDIO_FORMATS, GIF_MAX_SIDE, chooseCodecs, exportSupported, type AudioFormat, type ExportFile, type ExportQuality } from '../../engine/export/exporter';
 import { formatDuration } from '../../core/timeline';
 import { clipEnd } from '../../core/project';
 
@@ -23,6 +25,14 @@ const quality = ref<ExportQuality>('high');
 const fps = ref(settings.fps);
 const includeAudio = ref(true);
 const format = ref<'video' | 'audio' | 'gif'>('video');
+const transparent = ref(false);
+const hasCaptions = captionCues(editor.project.value).length > 0;
+const subtitles = ref(hasCaptions);
+/** This export copies the video instead of rendering it. */
+const fastPlan = computed(() =>
+  isVideo.value ? planFastExport(editor.project.value, { ...dims.value, fps: fps.value, ...bounds.value, includeAudio: includeAudio.value, transparent: transparent.value, subtitles: subtitles.value && hasCaptions }) : null,
+);
+const audioFormat = ref<AudioFormat>('m4a');
 const isVideo = computed(() => format.value === 'video');
 
 // Range
@@ -76,7 +86,7 @@ async function start() {
   dismissExport();
   pickError.value = '';
   const project = editor.project.value;
-  const options = { ...dims.value, ...bounds.value, includeAudio: includeAudio.value, fps: fps.value, quality: quality.value };
+  const options = { ...dims.value, ...bounds.value, includeAudio: includeAudio.value, fps: fps.value, quality: quality.value, transparent: transparent.value, subtitles: subtitles.value && hasCaptions };
   // Everything must be on disk: the export reads media and the document as they are now.
   await editor.save();
   let file: ExportFile | undefined;
@@ -94,7 +104,7 @@ async function start() {
     if ((e as Error).name !== 'AbortError') pickError.value = (e as Error).message || String(e);
     return;
   }
-  void startExport(format.value, project, baseName.value, { ...options, file, codecs });
+  void startExport(format.value, project, baseName.value, { ...options, file, codecs, audioFormat: audioFormat.value });
 }
 
 const cancel = cancelExport;
@@ -115,6 +125,13 @@ const sizeMB = computed(() => (result.value ? (result.value.size / 1e6).toFixed(
           <option value="gif">Animated GIF</option>
         </select>
         <span class="muted dim">{{ format === 'gif' ? `up to ${GIF_MAX_SIDE}px` : '' }}</span>
+        <template v-if="format === 'audio'">
+          <label>Type</label>
+          <select v-model="audioFormat" class="input" data-testid="audio-format" :disabled="state === 'running'">
+            <option v-for="f in AUDIO_FORMATS" :key="f.id" :value="f.id">{{ f.label }}</option>
+          </select>
+          <span />
+        </template>
         <template v-if="isVideo">
           <label>Resolution</label>
           <select v-model.number="sizeIndex" class="input" :disabled="state === 'running'">
@@ -145,6 +162,14 @@ const sizeMB = computed(() => (result.value ? (result.value.size / 1e6).toFixed(
           <label>Audio</label>
           <label class="check"><input v-model="includeAudio" type="checkbox" :disabled="state === 'running'" /> Include audio</label>
           <span />
+          <label>Background</label>
+          <label class="check" title="A WebM file whose empty areas are see-through, to put over other video in another editor"><input v-model="transparent" type="checkbox" data-testid="export-transparent" :disabled="state === 'running'" /> Transparent (WebM)</label>
+          <span />
+          <template v-if="hasCaptions">
+            <label>Captions</label>
+            <label class="check" title="Viewers can switch them on and off. They are still drawn into the picture as well."><input v-model="subtitles" type="checkbox" data-testid="export-subtitles" :disabled="state === 'running'" /> Also as a subtitle track</label>
+            <span />
+          </template>
         </template>
         <template v-if="picker && isVideo">
           <label>Saving</label>
@@ -152,6 +177,7 @@ const sizeMB = computed(() => (result.value ? (result.value.size / 1e6).toFixed(
           <span />
         </template>
       </div>
+      <p v-if="fastPlan" class="fast" data-testid="fast-export">Fast export: this is one video with no edits to its picture, so it can be copied without re-encoding, in seconds and with no quality lost.</p>
       <p class="muted">Duration {{ formatDuration(duration) }}. Rendering happens on your device; keep this tab open. You can keep editing meanwhile.</p>
 
       <div v-if="state === 'running' || state === 'done'" class="progress">
@@ -216,6 +242,10 @@ const sizeMB = computed(() => (result.value ? (result.value.size / 1e6).toFixed(
   display: flex;
   justify-content: space-between;
   margin-top: 6px;
+  font-size: 12px;
+}
+.fast {
+  color: var(--ok);
   font-size: 12px;
 }
 .warn,

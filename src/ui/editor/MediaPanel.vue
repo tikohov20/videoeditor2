@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue';
 import Modal from '../components/Modal.vue';
 import { dragExited } from './pointerDrag';
-import { AudioLines, Blend, Film, Image as ImageIcon, Loader2, Plus, Square, Trash2, Type, Upload, AlertTriangle, Wand2, Subtitles, SlidersHorizontal, Sparkles } from '@lucide/vue';
+import { AudioLines, Blend, Film, Image as ImageIcon, Loader2, Plus, Square, Trash2, Type, Upload, AlertTriangle, Wand2, Subtitles, SlidersHorizontal, Sparkles, MonitorUp, Video, Download } from '@lucide/vue';
 import { ASSET_DRAG_TYPE, TRANSITION_DRAG_TYPE, useEditor } from './context';
 import { ACCEPTED_FILE_TYPES } from '../../engine/media/importer';
 import { formatDuration } from '../../core/timeline';
@@ -11,6 +11,8 @@ import { LOOP_TYPES } from '../../core/animations';
 import ShapeIcon from './ShapeIcon.vue';
 import EffectThumb from './EffectThumb.vue';
 import AutoCaptionDialog from './AutoCaptionDialog.vue';
+import { captionCues, toSrt, toWebVtt } from '../../core/subtitles';
+import { downloadBlob } from '../../engine/export/exporter';
 import type { Asset } from '../../core/types';
 
 const editor = useEditor();
@@ -45,6 +47,13 @@ function onDragStart(e: DragEvent, a: Asset) {
 }
 /** Removing media also removes its clips, so ask first when it is in use. */
 const showCaptions = ref(false);
+const hasCaptions = computed(() => captionCues(editor.project.value).length > 0);
+function downloadCaptions(format: 'srt' | 'vtt') {
+  const cues = captionCues(editor.project.value);
+  const text = format === 'srt' ? toSrt(cues) : toWebVtt(cues);
+  const name = editor.project.value.name.replace(/[\\/:*?"<>|]+/g, '_') || 'captions';
+  downloadBlob(new Blob([text], { type: format === 'srt' ? 'application/x-subrip' : 'text/vtt' }), `${name}.${format}`);
+}
 const confirmRemove = ref<Asset | null>(null);
 function requestRemove(a: Asset) {
   if (usage.value[a.id]) confirmRemove.value = a;
@@ -115,6 +124,10 @@ const errors = computed(() => {
       <button class="btn import" data-testid="import" @click="fileInput?.click()"><Upload :size="15" /> Import media</button>
       <input ref="fileInput" type="file" multiple :accept="ACCEPTED_FILE_TYPES" hidden data-testid="file-input" @change="onFiles(($event.target as HTMLInputElement).files); ($event.target as HTMLInputElement).value = ''" />
 
+      <div class="record-row">
+        <button class="btn" :class="{ active: editor.recordingKind.value === 'screen' }" data-testid="record-screen" :disabled="editor.recording.value && editor.recordingKind.value !== 'screen'" @click="editor.toggleRecording('screen')"><MonitorUp :size="14" /> {{ editor.recordingKind.value === 'screen' ? 'Stop' : 'Screen' }}</button>
+        <button class="btn" :class="{ active: editor.recordingKind.value === 'camera' }" data-testid="record-camera" :disabled="editor.recording.value && editor.recordingKind.value !== 'camera'" @click="editor.toggleRecording('camera')"><Video :size="14" /> {{ editor.recordingKind.value === 'camera' ? 'Stop' : 'Camera' }}</button>
+      </div>
       <ul class="jobs" v-if="editor.imports.value.length">
         <li v-for="j in editor.imports.value" :key="j.id" :class="j.status">
           <Loader2 v-if="j.status === 'importing'" :size="14" class="spin" />
@@ -168,6 +181,10 @@ const errors = computed(() => {
       </label>
       <button class="btn import" data-testid="auto-captions" title="Turn speech on the timeline into captions" @click="showCaptions = true"><Sparkles :size="15" /> Auto-captions</button>
       <AutoCaptionDialog v-if="showCaptions" @close="showCaptions = false" />
+      <div v-if="hasCaptions" class="record-row">
+        <button class="btn" title="Download the captions as a subtitle file, for YouTube and video players" data-testid="download-srt" @click="downloadCaptions('srt')"><Download :size="14" /> SRT</button>
+        <button class="btn" title="Download the captions as a WebVTT file, for web video" data-testid="download-vtt" @click="downloadCaptions('vtt')"><Download :size="14" /> VTT</button>
+      </div>
       <p class="hint muted">Click to add at the playhead</p>
       <div class="presets">
         <button v-for="p in TEXT_PRESETS" :key="p.label" class="text-preset" :data-testid="`text-${p.label}`" @click="addTextPreset(p)">
@@ -285,6 +302,19 @@ const errors = computed(() => {
   outline: 2px dashed var(--accent);
   outline-offset: -6px;
   background: var(--accent-soft);
+}
+.record-row {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.record-row .btn {
+  flex: 1;
+  justify-content: center;
+}
+.record-row .btn.active {
+  color: #ff5a5a;
+  border-color: #ff5a5a;
 }
 .import {
   width: 100%;

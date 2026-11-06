@@ -104,12 +104,12 @@ const tips = computed(() => listShortcuts().filter((s) => ['play', 'split', 'del
             <option v-for="(r, i) in RESOLUTION_PRESETS" :key="r.label" :value="i">{{ r.label }}</option>
           </select>
           <div class="two">
-            <NumberField :model-value="project.settings.width" label="W" suffix="px" :min="16" :max="7680" @update:model-value="(v: number) => editor.apply('Resolution', (p) => cmd.updateSettings(p, { width: Math.round(v / 2) * 2 }))" />
-            <NumberField :model-value="project.settings.height" label="H" suffix="px" :min="16" :max="7680" @update:model-value="(v: number) => editor.apply('Resolution', (p) => cmd.updateSettings(p, { height: Math.round(v / 2) * 2 }))" />
+            <NumberField :model-value="project.settings.width" data-testid="project-width" label="W" suffix="px" :min="16" :max="7680" @update:model-value="(v: number) => editor.apply('Resolution', (p) => cmd.updateSettings(p, { width: Math.round(v / 2) * 2 }))" />
+            <NumberField :model-value="project.settings.height" data-testid="project-height" label="H" suffix="px" :min="16" :max="7680" @update:model-value="(v: number) => editor.apply('Resolution', (p) => cmd.updateSettings(p, { height: Math.round(v / 2) * 2 }))" />
           </div>
           <div class="two">
             <label class="lbl">Frame rate</label>
-            <select class="input" :value="project.settings.fps" @change="editor.apply('Frame rate', (p) => cmd.updateSettings(p, { fps: Number(($event.target as HTMLSelectElement).value) }))">
+            <select class="input" :value="project.settings.fps" data-testid="project-fps" @change="editor.apply('Frame rate', (p) => cmd.updateSettings(p, { fps: Number(($event.target as HTMLSelectElement).value) }))">
               <option v-for="f in [24, 25, 30, 50, 60]" :key="f" :value="f">{{ f }} fps</option>
             </select>
           </div>

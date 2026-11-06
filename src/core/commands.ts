@@ -639,6 +639,7 @@ export function addCaptions(project: Project, cues: readonly CaptionCue[], optio
     const lines = cue.text.split('\n').length;
     const clip = {
       ...base,
+      caption: true,
       name: cue.text.split('\n').join(' '),
       duration: round(end - cue.start),
       transform: { ...base.transform, width: Math.round(width * 0.9), height: Math.round(fontSize * 1.2 * lines), y: Math.round(height * 0.88) },

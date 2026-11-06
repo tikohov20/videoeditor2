@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue';
 
-const props = defineProps<{ notice: { id: number; text: string; kind: 'info' | 'error' } | null }>();
+const props = defineProps<{ notice: { id: number; text: string; kind: 'info' | 'warning' | 'error' } | null }>();
+/** Long enough to read the explanation in an error or warning. */
+const duration = (n: { kind: string; text: string }) => (n.kind === 'info' ? 1800 : Math.max(6000, n.text.length * 60));
 const visible = ref<typeof props.notice>(null);
 let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -11,7 +13,7 @@ watch(
     if (!n) return;
     visible.value = n;
     clearTimeout(timer);
-    timer = setTimeout(() => (visible.value = null), n.kind === 'error' ? 6000 : 1800);
+    timer = setTimeout(() => (visible.value = null), duration(n));
   },
 );
 </script>

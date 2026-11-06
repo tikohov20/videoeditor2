@@ -457,6 +457,15 @@ const placeholderHint = computed(() => {
   const p = nodesNow.value.find((n) => n.clip.type === 'solid' && n.clip.placeholder);
   return p ? `${p.clip.name}: select it and add media from the Media tab, or drop media on it` : '';
 });
+/** Why a clip on screen shows nothing. */
+const mediaProblem = computed(() => {
+  void editor.mediaVersion.value;
+  for (const n of nodesNow.value) {
+    const reason = n.asset && editor.media.errors.get(n.asset.id);
+    if (reason) return `Can't show "${n.clip.name}". ${reason}`;
+  }
+  return '';
+});
 const isEmpty = computed(() => Object.keys(editor.project.value.clips).length === 0);
 const handleSize = 9;
 </script>
@@ -544,6 +553,7 @@ const handleSize = 9;
         <b>{{ editor.recordCountdown.value }}</b>
         <span>Recording starts soon. Click the microphone to cancel.</span>
       </div>
+      <div v-if="mediaProblem" class="media-problem" role="alert" data-testid="media-problem">{{ mediaProblem }}</div>
       <div v-if="placeholderHint" class="placeholder-hint" data-testid="placeholder-hint">{{ placeholderHint }}</div>
       <div v-if="isEmpty" class="empty">
         <Upload :size="26" />
@@ -653,6 +663,22 @@ const handleSize = 9;
   background: transparent;
   color: var(--text-1);
   font-size: 11px;
+}
+.media-problem {
+  position: absolute;
+  left: 50%;
+  top: 12px;
+  transform: translateX(-50%);
+  z-index: 4;
+  width: min(560px, calc(100% - 32px));
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--danger);
+  background: rgba(20, 10, 12, 0.9);
+  color: white;
+  font-size: 12px;
+  line-height: 1.4;
+  pointer-events: none;
 }
 .placeholder-hint {
   position: absolute;

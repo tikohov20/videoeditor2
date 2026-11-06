@@ -7,6 +7,7 @@ import type { Id, Project, TimeMs } from '../../core/types';
 import { buildAudioPlan, type AudioNode } from '../../core/scene';
 import { clipAudioChunks, scheduleGain, type AudioChunk } from '../audio/clipAudio';
 import { AUDIO_SAMPLE_RATE } from './renderExport';
+import { canDecodeTrack } from '../media/codecs';
 
 interface ClipStream {
   chunks: AsyncGenerator<AudioChunk>;
@@ -36,7 +37,7 @@ export class AudioMixer {
         if (!blob) return null;
         const input = new Input({ source: new BlobSource(blob), formats: ALL_FORMATS });
         const track = await input.getPrimaryAudioTrack();
-        if (!track || !(await track.canDecode())) return null;
+        if (!track || !(await canDecodeTrack(track))) return null;
         return { input, sink: new AudioBufferSink(track), first: await track.getFirstTimestamp() };
       })();
       this.inputs.set(assetId, p);

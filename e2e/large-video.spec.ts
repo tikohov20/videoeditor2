@@ -63,7 +63,7 @@ test.describe('large HEVC video', () => {
     await createProject(page);
 
     await page.getByTestId('file-input').setInputFiles([fixture(FILE)]);
-    await expect(page.getByRole('status')).toContainText('cannot decode the hevc video', { timeout: 120_000 });
+    await expect(page.getByRole('status')).toContainText("can't decode HEVC (H.265)", { timeout: 120_000 });
     await expect(page.getByTestId('asset')).toHaveCount(0);
   });
 });

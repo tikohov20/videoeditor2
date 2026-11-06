@@ -4,7 +4,8 @@
  */
 import { shallowRef } from 'vue';
 import type { Id, Project } from '../core/types';
-import { downloadBlob, ExportCancelled, exportAudio, exportGif, exportProject, type ExportOptions, type ExportResult } from '../engine/export/exporter';
+import { downloadBlob, ExportCancelled, exportAudio, exportGif, exportProject, type AudioFormat, type ExportOptions, type ExportResult } from '../engine/export/exporter';
+import { describeError } from '../engine/media/codecs';
 import { repository } from './repository';
 
 export type ExportFormat = 'video' | 'audio' | 'gif';
@@ -49,7 +50,7 @@ export function dismissExport() {
   if (!isExporting()) exportJob.value = null;
 }
 
-export async function startExport(format: ExportFormat, project: Project, baseName: string, options: ExportOptions) {
+export async function startExport(format: ExportFormat, project: Project, baseName: string, options: ExportOptions & { audioFormat?: AudioFormat }) {
   if (isExporting()) return;
   const started = performance.now();
   controller = new AbortController();
@@ -64,7 +65,7 @@ export async function startExport(format: ExportFormat, project: Project, baseNa
   };
   try {
     let result: ExportResult;
-    if (format === 'audio') result = await exportAudio(project, getBlob, { from: options.from, to: options.to, ...shared });
+    if (format === 'audio') result = await exportAudio(project, getBlob, { from: options.from, to: options.to, format: options.audioFormat, ...shared });
     else if (format === 'gif') result = await exportGif(project, getBlob, { ...options, fps: Math.min(options.fps, 20), ...shared });
     else result = await exportProject(project, getBlob, { ...options, ...shared });
     update({ state: 'done', progress: 1, result });
@@ -75,6 +76,6 @@ export async function startExport(format: ExportFormat, project: Project, baseNa
       return;
     }
     console.error(e);
-    update({ state: 'error', error: (e as Error).message || String(e) });
+    update({ state: 'error', error: describeError(e) });
   }
 }

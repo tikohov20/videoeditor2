@@ -69,6 +69,10 @@ export interface Asset {
   hasAudio?: boolean;
   /** This file is another asset played backwards. */
   reverseOf?: Id;
+  /** High dynamic range video, which the editor shows in standard range. */
+  hdr?: boolean;
+  /** Frames per second of a video, as measured on import. */
+  frameRate?: number;
   /** This file is another asset's sound with noise reduced. */
   denoiseOf?: Id;
   /** This file shows where the subject is in another asset: white is kept. Hidden from the media bin. */
@@ -287,6 +291,8 @@ export interface TextClip extends VisualClipBase {
   style: TextStyle;
   /** When each word is spoken (ms after the clip start), for captions shown word by word. */
   wordStarts?: TimeMs[];
+  /** Part of the captions: exported as subtitles as well as drawn. */
+  caption?: boolean;
 }
 
 export interface SolidClip extends VisualClipBase {

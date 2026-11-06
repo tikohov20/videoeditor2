@@ -13,13 +13,22 @@ import {
   Output,
   QUALITY_HIGH,
   WavOutputFormat,
+  Mp3OutputFormat,
+  FlacOutputFormat,
+  canEncodeAudio,
+  canEncodeSubtitles,
+  canEncodeVideo,
   getFirstEncodableAudioCodec,
   getFirstEncodableVideoCodec,
+  type AudioCodec,
 } from 'mediabunny';
 import type { Id, Project, TimeMs } from '../../core/types';
 import { buildAudioPlan } from '../../core/scene';
 import { projectDuration } from '../../core/project';
 import { AudioMixer } from './audioMix';
+import { describeError, loadEncoder } from '../media/codecs';
+import { planFastExport, runFastExport } from './fastExport';
+import { captionCues, toWebVtt } from '../../core/subtitles';
 import { AUDIO_SAMPLE_RATE, type ExportCodecs, type ExportQuality, type RenderJob } from './renderExport';
 import type { ExportWorkerEvent, ExportWorkerRequest } from './export.worker';
 
@@ -45,6 +54,10 @@ export interface ExportOptions {
   file?: ExportFile;
   /** Result of `chooseCodecs`, when the caller needed it early. */
   codecs?: ExportCodecs;
+  /** A WebM whose empty areas are see-through. */
+  transparent?: boolean;
+  /** Put caption clips in the file as a subtitle track too. */
+  subtitles?: boolean;
   signal?: AbortSignal;
   onProgress?: (p: { fraction: number; frame: number; totalFrames: number; stage: 'video' | 'finalizing' }) => void;
 }
@@ -53,7 +66,7 @@ export interface ExportResult {
   /** The file, unless it was streamed to `ExportOptions.file`. */
   blob: Blob | null;
   mimeType: string;
-  extension: 'mp4' | 'webm' | 'gif' | 'm4a' | 'wav';
+  extension: 'mp4' | 'webm' | 'gif' | 'm4a' | 'mp3' | 'flac' | 'wav';
   /** The codecs used, for display. */
   summary: string;
   /** Bytes in the output file. */
@@ -80,23 +93,47 @@ const exportRange = (project: Project, opts: Pick<ExportOptions, 'from' | 'to'>)
 };
 
 /** Decide container and codecs. Separate so a save dialog can offer the right file extension. */
-export async function chooseCodecs(project: Project, opts: Pick<ExportOptions, 'width' | 'height' | 'from' | 'to' | 'includeAudio'>): Promise<ExportCodecs> {
+export async function chooseCodecs(project: Project, opts: Pick<ExportOptions, 'width' | 'height' | 'from' | 'to' | 'includeAudio' | 'transparent'>): Promise<ExportCodecs> {
   const width = even(opts.width);
   const height = even(opts.height);
+  if (opts.transparent) {
+    // Only VP9 in WebM keeps see-through areas.
+    if (!(await canEncodeVideo('vp9', { width, height, alpha: 'keep' }))) throw new Error("This browser can't export see-through video. Try Chrome or Edge, or untick \"Transparent background\".");
+    const { from, to } = exportRange(project, opts);
+    const audible = opts.includeAudio !== false && buildAudioPlan(project, from, to).length > 0;
+    const audioCodec = audible ? await getFirstEncodableAudioCodec(['opus', 'vorbis'], { numberOfChannels: 2, sampleRate: AUDIO_SAMPLE_RATE }) : null;
+    return { container: 'webm', videoCodec: 'vp9', audioCodec, alpha: true };
+  }
   let container: 'mp4' | 'webm' = 'mp4';
   let videoCodec = await getFirstEncodableVideoCodec(['avc', 'hevc', 'vp9', 'av1'], { width, height });
   if (!videoCodec) {
     videoCodec = await getFirstEncodableVideoCodec(['vp9', 'vp8', 'av1'], { width, height });
     container = 'webm';
   }
-  if (!videoCodec) throw new Error(`No video encoder available for ${width}×${height} in this browser.`);
+  if (!videoCodec) {
+    throw new Error(
+      width * height > 1920 * 1080
+        ? `This browser can't encode video as large as ${width}×${height}. Choose a smaller resolution, such as 1080p.`
+        : `This browser can't encode video. Try a recent Chrome, Edge or Safari.`,
+    );
+  }
   if (videoCodec === 'vp8') container = 'webm';
   const { from, to } = exportRange(project, opts);
   const audible = opts.includeAudio !== false && buildAudioPlan(project, from, to).length > 0;
-  const audioCodec = audible
-    ? await getFirstEncodableAudioCodec(container === 'mp4' ? ['aac', 'opus'] : ['opus', 'vorbis'], { numberOfChannels: 2, sampleRate: AUDIO_SAMPLE_RATE })
-    : null;
-  return { container, videoCodec, audioCodec };
+  const config = { numberOfChannels: 2, sampleRate: AUDIO_SAMPLE_RATE };
+  const extensions: ExportCodecs['extensions'] = [];
+  let audioCodec: AudioCodec | null = null;
+  if (audible && container === 'mp4') {
+    // AAC plays everywhere, Opus in MP4 does not (older Apple devices, for one). Browsers without an AAC
+    // encoder, such as Firefox on Linux, get it from the extension.
+    if (await canEncodeAudio('aac', config)) audioCodec = 'aac';
+    else if ((await loadEncoder('aac')) && (await canEncodeAudio('aac', config))) {
+      audioCodec = 'aac';
+      extensions.push('aac');
+    } else audioCodec = await getFirstEncodableAudioCodec(['opus'], config);
+  } else if (audible) audioCodec = await getFirstEncodableAudioCodec(['opus', 'vorbis'], config);
+  if (audible && !audioCodec) throw new Error("This browser can't encode sound for this video. Untick \"Include audio\" to export the picture only.");
+  return { container, videoCodec, audioCodec, extensions };
 }
 
 async function visualBlobs(project: Project, getBlob: (assetId: Id) => Promise<Blob | null>) {
@@ -135,7 +172,9 @@ function runWorker(job: RenderJob, h: WorkerHandlers): Promise<ArrayBuffer | nul
           const channels = await h.mixer!.mix(data.from, data.to);
           post({ type: 'mixed', id: data.id, channels }, channels.map((c) => c.buffer));
         } else if (data.type === 'write') {
-          await h.file!.write({ type: 'write', position: data.chunk.position, data: data.chunk.data });
+          await h.file!.write({ type: 'write', position: data.chunk.position, data: data.chunk.data }).catch((e) => {
+            throw new Error(`Could not write the file. ${describeError(e)}`);
+          });
           h.onWrite?.(data.chunk.position + data.chunk.data.byteLength);
           post({ type: 'written', id: data.id });
         } else if (data.type === 'done') resolve(data.buffer);
@@ -154,14 +193,24 @@ export async function exportProject(project: Project, getBlob: (assetId: Id) => 
   const width = even(opts.width);
   const height = even(opts.height);
   const { from, to } = exportRange(project, opts);
+  const fast = planFastExport(project, { ...opts, width, height, from, to, includeAudio: opts.includeAudio !== false });
+  if (fast) {
+    return runFastExport(project, fast, getBlob, {
+      file: opts.file,
+      signal: opts.signal,
+      onProgress: (fraction) => opts.onProgress?.({ fraction: fraction * 0.97, frame: 0, totalFrames: 0, stage: 'video' }),
+    });
+  }
   const codecs = opts.codecs ?? (await chooseCodecs(project, opts));
   const blobs = await visualBlobs(project, getBlob);
+  const cues = opts.subtitles ? captionCues(project, from, to) : [];
+  const subtitles = cues.length && (await canEncodeSubtitles('webvtt')) ? toWebVtt(cues) : undefined;
   const mixer = codecs.audioCodec ? new AudioMixer(project, getBlob, from, to) : null;
   let size = 0;
 
   try {
     const buffer = await runWorker(
-      { kind: 'video', project, blobs, width, height, fps: opts.fps, quality: opts.quality, from, to, codecs, stream: !!opts.file },
+      { kind: 'video', project, blobs, width, height, fps: opts.fps, quality: opts.quality, from, to, codecs, stream: !!opts.file, subtitles },
       { signal: opts.signal, mixer, file: opts.file, onProgress: opts.onProgress, onWrite: (end) => (size = Math.max(size, end)) },
     );
     await opts.file?.close();
@@ -195,12 +244,32 @@ export async function exportGif(project: Project, getBlob: (assetId: Id) => Prom
 }
 
 /** The sound of the project alone. M4A where the browser can encode AAC, otherwise WAV. */
-export async function exportAudio(project: Project, getBlob: (assetId: Id) => Promise<Blob | null>, opts: Pick<ExportOptions, 'from' | 'to' | 'signal' | 'onProgress'>): Promise<ExportResult> {
+export type AudioFormat = 'm4a' | 'mp3' | 'flac' | 'wav';
+
+export const AUDIO_FORMATS: readonly { id: AudioFormat; label: string }[] = [
+  { id: 'm4a', label: 'M4A (AAC)' },
+  { id: 'mp3', label: 'MP3' },
+  { id: 'flac', label: 'FLAC (lossless)' },
+  { id: 'wav', label: 'WAV (uncompressed)' },
+];
+
+/** The sound of the project alone. Encoders the browser lacks load as extensions. */
+export async function exportAudio(
+  project: Project,
+  getBlob: (assetId: Id) => Promise<Blob | null>,
+  opts: Pick<ExportOptions, 'from' | 'to' | 'signal' | 'onProgress'> & { format?: AudioFormat },
+): Promise<ExportResult> {
   const { from, to } = exportRange(project, opts);
   if (!buildAudioPlan(project, from, to).length) throw new Error('There is no audio to export in this range.');
-  const aac = await getFirstEncodableAudioCodec(['aac'], { numberOfChannels: 2, sampleRate: AUDIO_SAMPLE_RATE });
-  const output = new Output({ format: aac ? new Mp4OutputFormat({ fastStart: 'in-memory' }) : new WavOutputFormat(), target: new BufferTarget() });
-  const source = new AudioSampleSource({ codec: aac ?? 'pcm-s16', bitrate: QUALITY_HIGH });
+  const format = opts.format ?? 'm4a';
+  const config = { numberOfChannels: 2, sampleRate: AUDIO_SAMPLE_RATE };
+  const codec = format === 'm4a' ? 'aac' : format === 'wav' ? 'pcm-s16' : format;
+  if (codec !== 'pcm-s16' && !(await canEncodeAudio(codec, config)) && !((await loadEncoder(codec)) && (await canEncodeAudio(codec, config)))) {
+    throw new Error(`This browser can't encode ${format.toUpperCase()}. Choose WAV, which always works.`);
+  }
+  const container = format === 'm4a' ? new Mp4OutputFormat({ fastStart: 'in-memory' }) : format === 'mp3' ? new Mp3OutputFormat() : format === 'flac' ? new FlacOutputFormat() : new WavOutputFormat();
+  const output = new Output({ format: container, target: new BufferTarget() });
+  const source = new AudioSampleSource({ codec, bitrate: QUALITY_HIGH });
   output.addAudioTrack(source);
   const mixer = new AudioMixer(project, getBlob, from, to);
   try {
@@ -220,8 +289,8 @@ export async function exportAudio(project: Project, getBlob: (assetId: Id) => Pr
     source.close();
     await output.finalize();
     const buffer = output.target.buffer!;
-    const mimeType = aac ? 'audio/mp4' : 'audio/wav';
-    return { blob: new Blob([buffer], { type: mimeType }), mimeType, extension: aac ? 'm4a' : 'wav', summary: aac ?? 'wav', size: buffer.byteLength };
+    const mimeType = { m4a: 'audio/mp4', mp3: 'audio/mpeg', flac: 'audio/flac', wav: 'audio/wav' }[format];
+    return { blob: new Blob([buffer], { type: mimeType }), mimeType, extension: format, summary: format.toUpperCase(), size: buffer.byteLength };
   } catch (e) {
     if (output.state !== 'finalized' && output.state !== 'canceled') await output.cancel().catch(() => {});
     throw e;

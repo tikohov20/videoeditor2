@@ -8,6 +8,7 @@
 import { ALL_FORMATS, BlobSource, CanvasSink, Input, type InputVideoTrack, type WrappedCanvas } from 'mediabunny';
 import { GifReader } from 'omggif';
 import type { TimeMs } from '../../core/types';
+import { canDecodeTrack, decodeAdvice } from './codecs';
 
 export interface VisualSource {
   readonly width: number;
@@ -187,7 +188,7 @@ export class VideoSource implements VisualSource {
     const input = new Input({ source: new BlobSource(blob), formats: ALL_FORMATS });
     const track = (await input.getPrimaryVideoTrack()) as InputVideoTrack | null;
     if (!track) throw new Error('File has no video track');
-    if (!(await track.canDecode())) throw new Error(`This browser cannot decode ${track.codec ?? 'this'} video`);
+    if (!(await canDecodeTrack(track))) throw new Error(decodeAdvice('video', track.codec));
     const w = track.displayWidth;
     const h = track.displayHeight;
     const k = Math.min(1, maxSize / Math.max(w, h));

@@ -2,6 +2,7 @@
 import type { TimeMs } from '../../core/types';
 import type { StreamTargetChunk } from 'mediabunny';
 import { renderExport, type RenderJob } from './renderExport';
+import { describeError } from '../media/codecs';
 
 export type ExportWorkerRequest =
   | { type: 'start'; job: RenderJob }
@@ -46,6 +47,6 @@ scope.onmessage = async ({ data }) => {
     });
     scope.postMessage({ type: 'done', buffer }, buffer ? [buffer] : []);
   } catch (e) {
-    scope.postMessage({ type: 'error', message: (e as Error).message || String(e) });
+    scope.postMessage({ type: 'error', message: describeError(e) });
   }
 };

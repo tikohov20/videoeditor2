@@ -39,7 +39,7 @@ export default defineConfig({
   // Relative paths, so the build works from any folder.
   base: './',
   define: { __ORT_VERSION__: JSON.stringify(ortVersion) },
-  plugins: [vue()],
+  plugins: [vue(), hostableBuild],
   resolve: {
     alias: { '@': '/src' },
   },

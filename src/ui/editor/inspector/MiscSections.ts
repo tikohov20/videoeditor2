@@ -77,6 +77,8 @@ const AudioSection = defineComponent({
           h('span', { style: 'width:40px;text-align:right', class: 'muted', 'data-testid': 'volume-value' }, `${Math.round(volume() * 100)}%`),
           h(KeyframeButton, { clip: props.clip, prop: 'volume' }),
         ]),
+        editor.audioProblems.value[props.clip.assetId] &&
+          h('p', { class: 'warn-note', 'data-testid': 'audio-problem', style: 'margin:0;font-size:12px;color:var(--warn)' }, `This sound can't play. ${editor.audioProblems.value[props.clip.assetId]}`),
       ]);
   },
 });

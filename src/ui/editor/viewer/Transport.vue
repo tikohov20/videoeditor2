@@ -21,6 +21,7 @@ watch(editor.recordingSince, (since) => {
 });
 onBeforeUnmount(() => clearInterval(timer));
 const recordingTime = computed(() => `${Math.floor(elapsed.value / 60)}:${String(elapsed.value % 60).padStart(2, '0')}`);
+const recordingLabel = computed(() => ({ voice: 'Recording', camera: 'Recording camera', screen: 'Recording screen' })[editor.recordingKind.value ?? 'voice']);
 const recordTitle = computed(() => {
   if (editor.recording.value) return 'Stop recording';
   if (editor.recordCountdown.value != null) return 'Cancel recording';
@@ -47,7 +48,7 @@ const recordTitle = computed(() => {
       <button class="icon-btn" :class="{ recording: editor.recording.value }" :title="recordTitle" data-testid="record" @click="editor.toggleRecording()"><Square v-if="editor.recording.value" :size="13" fill="currentColor" /><Mic v-else :size="15" /></button>
       <button class="icon-btn" title="Save this frame as a PNG" data-testid="save-frame" @click="editor.saveFrame()"><Camera :size="15" /></button>
     </div>
-    <div v-if="editor.recording.value" class="right rec" data-testid="record-status"><span class="dot" /> Recording {{ recordingTime }}</div>
+    <div v-if="editor.recording.value" class="right rec" data-testid="record-status"><span class="dot" /> {{ recordingLabel }} {{ recordingTime }}</div>
     <div v-else class="right muted">{{ editor.project.value.settings.width }}×{{ editor.project.value.settings.height }} · {{ fps }} fps</div>
   </div>
 </template>

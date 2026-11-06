@@ -24,6 +24,7 @@ import {
 import type { Asset } from '../../core/types';
 import { generateFilmstrip, generatePeaks, type Filmstrip } from './importer';
 import { denoise } from '../audio/denoise';
+import { canDecodeTrack } from './codecs';
 
 /** Videos with a longer side than this get a preview copy of this size. */
 export const PROXY_MAX_SIDE = 1280;
@@ -72,8 +73,8 @@ async function createReversed(blob: Blob, onProgress: (fraction: number) => void
   try {
     const video = await input.getPrimaryVideoTrack();
     const audio = await input.getPrimaryAudioTrack();
-    const canPlayVideo = !!video && (await video.canDecode());
-    const canPlayAudio = !!audio && (await audio.canDecode());
+    const canPlayVideo = !!video && (await canDecodeTrack(video));
+    const canPlayAudio = !!audio && (await canDecodeTrack(audio));
     if (!canPlayVideo && !canPlayAudio) return null;
     const duration = await input.computeDuration();
 
@@ -160,7 +161,7 @@ async function createDenoised(blob: Blob, onProgress: (fraction: number) => void
   const input = new Input({ source: new BlobSource(blob), formats: ALL_FORMATS });
   try {
     const track = await input.getPrimaryAudioTrack();
-    if (!track || !(await track.canDecode())) return null;
+    if (!track || !(await canDecodeTrack(track))) return null;
     const parts: Float32Array[][] = [];
     let rate = track.sampleRate;
     for await (const sample of new AudioSampleSink(track).samples()) {

@@ -233,7 +233,32 @@ Noise reduction (`engine/audio/denoise.ts`) bakes a cleaned file like Reverse do
 `ui/exportJob.ts` owns the running export, outside any screen, from a copy of the project and with media read
 from storage. It survives navigating away from the editor.
 
-## 6f. Speed (`engine/audio/`)
+## 6f. Codecs, errors and recording (`engine/media/codecs.ts`, `capture.ts`)
+
+- `canDecodeTrack` checks a track and, when the browser cannot decode it, loads an official mediabunny
+  extension if one exists (ProRes, AC-3 and E-AC-3) and checks again. Encoders likewise (AAC, MP3,
+  FLAC), with `loadEncoder`. Each extension is WebAssembly loaded only the first time a file needs it.
+- `decodeAdvice` and `describeError` turn codecs and browser errors into plain explanations. Import shows
+  them as errors or warnings, the preview over the picture, sound problems once per file and in the Audio
+  section, and exports in their dialog.
+- Recording encodes live tracks with `MediaStreamVideoTrackSource` and `MediaStreamAudioTrackSource`, so
+  recordings are MP4/M4A files with a known length.
+
+## 6g. Export paths
+
+- **Fast export** (`fastExport.ts`): one untouched video that fills the frame at its own size and frame
+  rate is copied with `Conversion`, without re-encoding. Copying starts on a keyframe; when the start is
+  not near one, mediabunny re-encodes that track instead, which is slower but still exact.
+- **Streamed exports** reserve room for the MP4 index at the start (`fastStart: 'reserve'`), from the number
+  of packets expected, so files play at once even when streamed from the web.
+- Exports carry a title, comment and cover picture, captions as a WebVTT subtitle track, and optionally a
+  see-through background (VP9 in WebM).
+
+Measured and left out: the decoder hints `optimizeForLatency` and `hardwareAcceleration`, the encoder's
+`hardwareAcceleration`, and drawing `VideoSample`s instead of canvases made no difference in Chrome on a Mac
+once warm-up was accounted for. Thumbnails from keyframes only were about 33 times faster on a 150 s video.
+
+## 6h. Speed (`engine/audio/`)
 
 `MediaClip.speed` is source seconds per timeline second. Everything converting between the two goes
 through `clipSpeed` (`sourceTimeFor`, `buildAudioPlan`, split, trim, `maxClipDuration`, the filmstrip

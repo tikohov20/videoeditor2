@@ -15,6 +15,7 @@ import {
   QUALITY_MEDIUM,
   QUALITY_VERY_HIGH,
   StreamTarget,
+  TextSubtitleSource,
   WebMOutputFormat,
   type AudioCodec,
   type Quality,
@@ -26,6 +27,7 @@ import { buildScene, clipIdOfMatte, type SceneNode } from '../../core/scene';
 import { clipEnd, transitionSpan } from '../../core/project';
 import { renderScene } from '../render/renderer';
 import { GifEncoder } from './gifEncoder';
+import { describeError, loadEncoder } from '../media/codecs';
 import { GifSource, ImageSource, VideoSource, type VisualSource } from '../media/sources';
 
 export type ExportQuality = 'low' | 'medium' | 'high' | 'max';
@@ -39,6 +41,10 @@ export interface ExportCodecs {
   container: 'mp4' | 'webm';
   videoCodec: VideoCodec;
   audioCodec: AudioCodec | null;
+  /** Encoders that come from extensions, which the worker must load as well. */
+  extensions?: 'aac'[];
+  /** Keep see-through areas (VP9 in WebM). */
+  alpha?: boolean;
 }
 
 export interface RenderJob {
@@ -57,6 +63,8 @@ export interface RenderJob {
   codecs?: ExportCodecs;
   /** Write to `RenderHooks.write` as encoding goes, instead of building the file in memory. */
   stream: boolean;
+  /** WebVTT text for a subtitle track. */
+  subtitles?: string;
 }
 
 export interface RenderHooks {
@@ -68,7 +76,7 @@ export interface RenderHooks {
 type Ctx = OffscreenCanvasRenderingContext2D;
 
 /** Draws any moment of the project at full quality. Video decoders are per clip and close as clips end. */
-function frameRenderer(job: RenderJob, ctx: Ctx) {
+function frameRenderer(job: RenderJob, ctx: Ctx, background = true) {
   const { project, width } = job;
   const shared = new Map<Id, Promise<VisualSource | null>>();
   const perClip = new Map<Id, Promise<VisualSource | null>>();
@@ -80,8 +88,9 @@ function frameRenderer(job: RenderJob, ctx: Ctx) {
     let p = map.get(key);
     if (!p) {
       const b = job.blobs[a.id];
+      const clipName = job.project.clips[clipIdOfMatte(node.clip.id)]?.name ?? a.name;
       p = !b
-        ? Promise.resolve(null)
+        ? Promise.reject(new Error(`The media for "${clipName}" is missing from storage.`))
         : a.kind === 'image'
           ? ImageSource.create(b, 8192)
           : a.kind === 'gif'
@@ -89,6 +98,9 @@ function frameRenderer(job: RenderJob, ctx: Ctx) {
             : a.kind === 'video'
               ? VideoSource.create(b, maxDecode)
               : Promise.resolve(null);
+      p = p.catch((e) => {
+        throw new Error(`Can't export "${clipName}". ${describeError(e)}`);
+      });
       map.set(key, p);
     }
     return p;
@@ -118,7 +130,8 @@ function frameRenderer(job: RenderJob, ctx: Ctx) {
           else frames.set(n, src.frameAt(n.sourceTime));
         }),
       );
-      renderScene(ctx, project.settings, nodes, (n) => frames.get(n) ?? null, { scale });
+      if (!background) ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+      renderScene(ctx, project.settings, nodes, (n) => frames.get(n) ?? null, { scale, background });
     },
     dispose() {
       for (const p of [...shared.values(), ...perClip.values()]) void p.then((s) => s?.dispose()).catch(() => {});
@@ -164,21 +177,38 @@ export async function renderExport(job: RenderJob, hooks: RenderHooks): Promise<
   const codecs = job.codecs!;
   const total = totalFrames(job);
   const target = job.stream ? new StreamTarget(new WritableStream({ write: (c) => hooks.write(c) }), { chunked: true }) : new BufferTarget();
+  for (const codec of codecs.extensions ?? []) await loadEncoder(codec);
   const output = new Output({
-    // Streaming writes the index at the end; a file built in memory can have it up front for fast start.
-    format: codecs.container === 'mp4' ? new Mp4OutputFormat({ fastStart: job.stream ? false : 'in-memory' }) : new WebMOutputFormat(),
+    // The index goes at the start either way, so the file starts playing at once, even when streamed from
+    // the web. Streamed straight to disk, space for it is set aside from the number of packets expected.
+    format: codecs.container === 'mp4' ? new Mp4OutputFormat({ fastStart: job.stream ? 'reserve' : 'in-memory' }) : new WebMOutputFormat(),
     target,
   });
   const canvas = new OffscreenCanvas(width, height);
-  const ctx = canvas.getContext('2d', { alpha: false })!;
-  const videoSource = new CanvasSource(canvas, { codec: codecs.videoCodec, bitrate: QUALITIES[job.quality], keyFrameInterval: 2 });
-  output.addVideoTrack(videoSource, { frameRate: fps });
+  const ctx = canvas.getContext('2d', { alpha: !!codecs.alpha })!;
+  const videoSource = new CanvasSource(canvas, { codec: codecs.videoCodec, bitrate: QUALITIES[job.quality], keyFrameInterval: 2, alpha: codecs.alpha ? 'keep' : 'discard' });
+  output.addVideoTrack(videoSource, { frameRate: fps, maximumPacketCount: total + 16 });
+  const subtitleSource = job.subtitles ? new TextSubtitleSource('webvtt') : null;
+  if (subtitleSource) output.addSubtitleTrack(subtitleSource, { name: 'Captions' });
   const audioSource = codecs.audioCodec ? new AudioSampleSource({ codec: codecs.audioCodec, bitrate: QUALITY_HIGH }) : null;
-  if (audioSource) output.addAudioTrack(audioSource);
-  const renderer = frameRenderer(job, ctx);
+  // Opus packets are the shortest of the codecs used, at 960 samples.
+  if (audioSource) output.addAudioTrack(audioSource, { maximumPacketCount: Math.ceil(((to - from) / 1000) * (AUDIO_SAMPLE_RATE / 960)) + 64 });
+  const renderer = frameRenderer(job, ctx, !codecs.alpha);
 
   try {
+    // The title and a cover picture, which players and file browsers show.
+    await renderer.render(from);
+    const cover = new Uint8Array(await (await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.8 })).arrayBuffer());
+    try {
+      output.setMetadataTags({ title: job.project.name, comment: 'Made with VideoEditor', date: new Date(), images: [{ data: cover, mimeType: 'image/jpeg', kind: 'coverFront' }] });
+    } catch (e) {
+      console.warn('[export] metadata not written', e);
+    }
     await output.start();
+    if (subtitleSource) {
+      await subtitleSource.add(job.subtitles!);
+      subtitleSource.close();
+    }
     let frame = 0;
     // Sound and picture go in together, window by window, so the muxer never has to hold a whole track back.
     for (let w = from; w < to; w += WINDOW_MS) {

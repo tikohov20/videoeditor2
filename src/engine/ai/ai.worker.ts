@@ -6,6 +6,7 @@
 import { ALL_FORMATS, AudioSampleSink, BlobSource, BufferTarget, CanvasSink, CanvasSource, Input, Mp4OutputFormat, Output, QUALITY_MEDIUM, canEncodeVideo } from 'mediabunny';
 import { RawImage, env, pipeline, type ProgressInfo } from '@huggingface/transformers';
 import type { TranscriptWord } from '../../core/types';
+import { canDecodeTrack, decodeAdvice } from '../media/codecs';
 
 export type AiTask =
   | { kind: 'transcribe'; blob: Blob; model: string; language: string | null }
@@ -56,7 +57,8 @@ async function speechSamples(blob: Blob): Promise<Float32Array> {
   const input = new Input({ source: new BlobSource(blob), formats: ALL_FORMATS });
   try {
     const track = await input.getPrimaryAudioTrack();
-    if (!track || !(await track.canDecode())) throw new Error('This file has no sound the browser can read');
+    if (!track) throw new Error('This file has no sound');
+    if (!(await canDecodeTrack(track))) throw new Error(decodeAdvice('audio', track.codec));
     const out: number[] = [];
     let acc = 0;
     let count = 0;
