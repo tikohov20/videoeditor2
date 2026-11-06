@@ -7,6 +7,7 @@ import {
   resizeFromHandle,
   rotationFromPoint,
   snapPosition,
+  snapResize,
   toLocal,
   toWorld,
 } from '../../src/core/geometry';
@@ -86,6 +87,71 @@ describe('geometry', () => {
     expect(r.guides).toEqual([{ axis: 'x', pos: 500 }]);
     const edge = snapPosition(box({ x: 52, y: 300 }), lines, 5);
     expect(edge.x).toBe(50); // left edge snapped to 0
+  });
+
+  describe('snapping while resizing', () => {
+    const frame = { width: 1000, height: 500 };
+    const lines = collectSnapLines(frame, []);
+    const resize = (t: ReturnType<typeof box>, handle: Parameters<typeof resizeFromHandle>[1], p: { x: number; y: number }, opts = {}) =>
+      snapResize(t, resizeFromHandle(t, handle, p, opts), handle, lines, frame, 6, opts);
+
+    it('catches the moving edge on a frame line, keeping the other edge still', () => {
+      const t = box({ x: 400, y: 250, width: 100, height: 100 });
+      const r = resize(t, 'e', { x: 496, y: 250 });
+      expect(bounds(r.transform).right).toBeCloseTo(500);
+      expect(bounds(r.transform).left).toBeCloseTo(350);
+      expect(r.guides).toEqual([{ axis: 'x', pos: 500 }]);
+    });
+
+    it('leaves it alone out of reach', () => {
+      const t = box({ x: 400, y: 250, width: 100, height: 100 });
+      const r = resize(t, 'e', { x: 480, y: 250 });
+      expect(bounds(r.transform).right).toBeCloseTo(480);
+      expect(r.guides).toEqual([]);
+    });
+
+    it('catches at exactly the frame size', () => {
+      // The left edge sits at 50, so a frame-wide box ends at 1050, away from any line.
+      const t = box({ x: 100, y: 250, width: 100, height: 100 });
+      const r = resize(t, 'e', { x: 1046, y: 250 });
+      expect(r.transform.width * r.transform.scale).toBeCloseTo(1000);
+      expect(bounds(r.transform).left).toBeCloseTo(50);
+      // From the center, the box grows both ways and catches the frame edges.
+      const c = box({ x: 500, y: 250, width: 100, height: 100 });
+      const rc = resize(c, 'e', { x: 997, y: 250 }, { fromCenter: true });
+      expect(bounds(rc.transform).left).toBeCloseTo(0);
+      expect(bounds(rc.transform).right).toBeCloseTo(1000);
+      expect(rc.transform.x).toBe(500);
+    });
+
+    it('keeps proportions on a corner, the nearest catch deciding the size', () => {
+      const t = box({ x: 300, y: 200, width: 100, height: 50, scale: 1 });
+      const r = resize(t, 'se', { x: 497, y: 260 });
+      const b = bounds(r.transform);
+      expect(b.right).toBeCloseTo(500);
+      expect(b.left).toBeCloseTo(250);
+      expect(r.transform.width).toBe(100);
+      expect((b.right - b.left) / (b.bottom - b.top)).toBeCloseTo(2);
+    });
+
+    it('snaps each axis on its own for a free corner', () => {
+      const t = box({ x: 300, y: 200, width: 100, height: 100 });
+      const r = resize(t, 'se', { x: 503, y: 497 }, { free: true });
+      expect(bounds(r.transform).right).toBeCloseTo(500);
+      expect(bounds(r.transform).bottom).toBeCloseTo(500);
+      expect(r.guides).toHaveLength(2);
+    });
+
+    it('catches on other boxes too, and skips rotated boxes', () => {
+      const other = box({ x: 800, y: 250, width: 100, height: 100 });
+      const withOther = collectSnapLines(frame, [other]);
+      const t = box({ x: 400, y: 250, width: 100, height: 100 });
+      const r = snapResize(t, resizeFromHandle(t, 'e', { x: 746, y: 250 }), 'e', withOther, frame, 6);
+      expect(bounds(r.transform).right).toBeCloseTo(750);
+      const turned = box({ x: 400, y: 250, width: 100, height: 100, rotation: 30 });
+      const moved = resizeFromHandle(turned, 'e', toWorld(turned, { x: 98, y: 0 }));
+      expect(snapResize(turned, moved, 'e', lines, frame, 6).transform).toBe(moved);
+    });
   });
 
   it('fits a viewport', () => {

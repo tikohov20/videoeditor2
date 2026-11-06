@@ -176,6 +176,84 @@ export function snapPosition(t: Transform, lines: SnapLines, threshold: number):
   return { x: t.x + dx, y: t.y + dy, guides };
 }
 
+/**
+ * Snap a box being resized: the edges that move catch on snap lines (frame edges and center lines, other
+ * boxes' edges and centers), and its size catches on the frame's width or height. `start` is the box when
+ * the drag began and `resized` where the pointer has taken it; the options are those of the resize.
+ * Rotated boxes are not snapped: their edges are not aligned with the lines.
+ */
+export function snapResize(
+  start: Transform,
+  resized: Transform,
+  handle: Exclude<Handle, 'rotate'>,
+  lines: SnapLines,
+  frame: { width: number; height: number },
+  threshold: number,
+  opts: { free?: boolean; fromCenter?: boolean } = {},
+): { transform: Transform; guides: Guide[] } {
+  if (start.rotation % 360 !== 0) return { transform: resized, guides: [] };
+  const dir = HANDLE_DIR[handle];
+  const uniform = dir.x !== 0 && dir.y !== 0 && !opts.free;
+  const { w: startW, h: startH } = boxSize(start);
+  const { w, h } = boxSize(resized);
+
+  // Per axis: the fixed side, and the edge position that gives a size.
+  const axis = (d: number, center: number, startSize: number) => {
+    const anchor = opts.fromCenter ? center : center - (d * startSize) / 2;
+    const edgeFor = (size: number) => (opts.fromCenter ? center + (d * size) / 2 : anchor + d * size);
+    const sizeFor = (edge: number) => (opts.fromCenter ? 2 * d * (edge - center) : d * (edge - anchor));
+    return { anchor, edgeFor, sizeFor };
+  };
+  const ax = axis(dir.x, start.x, startW);
+  const ay = axis(dir.y, start.y, startH);
+
+  type Candidate = { axis: 'x' | 'y'; size: number; dist: number; guide: number };
+  const candidates: Candidate[] = [];
+  const consider = (name: 'x' | 'y', d: number, a: typeof ax, size: number, targets: number[], frameSize: number) => {
+    if (d === 0) return;
+    const edge = a.edgeFor(size);
+    for (const line of targets) {
+      const s = a.sizeFor(line);
+      if (s > 4) candidates.push({ axis: name, size: s, dist: Math.abs(line - edge), guide: line });
+    }
+    // Exactly as wide or tall as the frame.
+    candidates.push({ axis: name, size: frameSize, dist: Math.abs(a.edgeFor(frameSize) - edge), guide: a.edgeFor(frameSize) });
+  };
+  consider('x', dir.x, ax, w, lines.x, frame.width);
+  consider('y', dir.y, ay, h, lines.y, frame.height);
+  const near = candidates.filter((c) => c.dist <= threshold);
+  if (!near.length) return { transform: resized, guides: [] };
+
+  const best = (name: 'x' | 'y') => near.filter((c) => c.axis === name).sort((a, b) => a.dist - b.dist)[0];
+  let width = w;
+  let height = h;
+  const guides: Guide[] = [];
+  if (uniform) {
+    // One size decides both: the closest catch wins.
+    const c = near.sort((a, b) => a.dist - b.dist)[0];
+    const k = c.size / (c.axis === 'x' ? w : h);
+    width = w * k;
+    height = h * k;
+    guides.push({ axis: c.axis, pos: c.guide });
+  } else {
+    const bx = best('x');
+    const by = best('y');
+    if (bx) {
+      width = bx.size;
+      guides.push({ axis: 'x', pos: bx.guide });
+    }
+    if (by) {
+      height = by.size;
+      guides.push({ axis: 'y', pos: by.guide });
+    }
+  }
+  const centerOf = (d: number, a: typeof ax, size: number, startCenter: number) => (d === 0 || opts.fromCenter ? startCenter : a.anchor + (d * size) / 2);
+  const transform = uniform
+    ? { ...resized, scale: resized.scale * (width / w) }
+    : { ...resized, width: width / resized.scale, height: height / resized.scale };
+  return { transform: { ...transform, x: centerOf(dir.x, ax, width, start.x), y: centerOf(dir.y, ay, height, start.y) }, guides };
+}
+
 /** Fit a container (e.g. the viewer) around a project of size w×h. Returns display scale and offset. */
 export function fitViewport(containerW: number, containerH: number, w: number, h: number, padding = 24) {
   const scale = Math.max(0.01, Math.min((containerW - padding * 2) / w, (containerH - padding * 2) / h));

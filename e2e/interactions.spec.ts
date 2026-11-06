@@ -337,6 +337,32 @@ test.describe('viewer', () => {
     expect(bx).toBe(ax);
   });
 
+  test('a resized edge catches on the frame edge, unless Ctrl is held', async ({ page }) => {
+    await page.keyboard.press('t');
+    await page.getByTestId('text-input').blur();
+    const c = (await page.getByTestId('viewer-canvas').boundingBox())!;
+    const x = () => page.getByTestId('prop-x').locator('input').inputValue().then(Number);
+    const pull = async (modifier?: 'Control') => {
+      const h = (await page.locator('[data-handle=e]').boundingBox())!;
+      await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2);
+      if (modifier) await page.keyboard.down(modifier);
+      await page.mouse.down();
+      // Three screen pixels short of the frame's right edge.
+      await page.mouse.move(c.x + c.width - 3, h.y + h.height / 2, { steps: 6 });
+      await expect(page.locator('line.guide')).toHaveCount(modifier ? 0 : 1);
+      await page.mouse.up();
+      if (modifier) await page.keyboard.up(modifier);
+    };
+    // The text box spans 192..1728 of a 1920-wide frame; its right edge lands on 1920.
+    await pull();
+    expect(await x()).toBeCloseTo((192 + 1920) / 2, 0);
+    await expect(page.locator('line.guide')).toHaveCount(0);
+
+    await page.keyboard.press('ControlOrMeta+z');
+    await pull('Control');
+    expect(await x()).toBeLessThan(1055);
+  });
+
   test('clicking outside the frame deselects', async ({ page }) => {
     await addAsset(page, 'image.jpg');
     await expect(page.locator('[data-handle]')).toHaveCount(8);

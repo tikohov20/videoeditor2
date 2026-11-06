@@ -17,6 +17,7 @@ import {
   resizeFromHandle,
   rotationFromPoint,
   snapPosition,
+  snapResize,
   toWorld,
   type Guide,
   type Handle,
@@ -275,7 +276,8 @@ function onPointerDown(e: PointerEvent) {
       const dy = q.y - p.y;
       let x = start.x + dx;
       let y = start.y + dy;
-      if (!ev.altKey) {
+      // Alt, or Ctrl (Cmd on a Mac) as when resizing, turns snapping off.
+      if (!ev.altKey && !ev.ctrlKey && !ev.metaKey) {
         const s = snapPosition({ ...start, x, y }, lines, 6 / view.value.scale);
         x = s.x;
         y = s.y;
@@ -313,8 +315,19 @@ function onHandleDown(e: PointerEvent, node: SceneNode, handle: Handle) {
     });
     return;
   }
+  // Snaps like moving does, to everything but the clip itself. Alt resizes from the center here, so
+  // Ctrl (Cmd on a Mac) is what turns snapping off.
+  const others = buildScene(editor.project.value, sceneTime(editor.time.value)).filter((n) => n.clip.id !== id && n.clip.type !== 'adjustment');
+  const lines = collectSnapLines(settings.value, others.map((n) => n.transform));
   drag(e, 'Resize', (ev) => {
-    const r = resizeFromHandle(start, handle, eventToProject(ev), { free: ev.shiftKey, fromCenter: ev.altKey });
+    const opts = { free: ev.shiftKey, fromCenter: ev.altKey };
+    let r = resizeFromHandle(start, handle, eventToProject(ev), opts);
+    if (ev.ctrlKey || ev.metaKey) guides.value = [];
+    else {
+      const snapped = snapResize(start, r, handle, lines, settings.value, 6 / view.value.scale, opts);
+      r = snapped.transform;
+      guides.value = snapped.guides;
+    }
     const round = (v: number) => Math.round(v * 100) / 100;
     editor.setTransform(id, { x: round(r.x), y: round(r.y), width: round(r.width), height: round(r.height), scale: Math.round(r.scale * 10000) / 10000 });
   });

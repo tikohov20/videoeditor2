@@ -30,6 +30,7 @@ const groups = computed(() => {
         <div class="row"><span>Disable snapping while dragging</span><span class="kbd">Alt</span></div>
         <div class="row"><span>Free resize / constrain move</span><span class="kbd">Shift</span></div>
         <div class="row"><span>Resize from center</span><span class="kbd">Alt</span></div>
+        <div class="row"><span>Disable snapping in the preview</span><span class="kbd">{{ formatKey('mod') }}</span></div>
         <div class="row"><span>Rotate in 15° steps</span><span class="kbd">Shift</span></div>
         <div class="row"><span>Scrub a number</span><span class="muted">drag its label</span></div>
       </section>
