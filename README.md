@@ -4,6 +4,8 @@ A fast, local-first video editor that runs entirely in the browser. Import video
 audio, arrange them on a multi-track timeline, animate them with keyframes, and export an MP4 —
 nothing is uploaded anywhere.
 
+**Try it: [videoeditor2.pages.dev](https://videoeditor2.pages.dev/)**
+
 Built with Vue 3 + TypeScript, WebCodecs (via [mediabunny](https://mediabunny.dev)) and IndexedDB.
 
 ## Features
