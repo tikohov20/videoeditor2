@@ -330,21 +330,19 @@ onBeforeUnmount(() => {
           </ul>
         </template>
       </template>
-
-      <section v-if="!loading" class="feedback" data-testid="feedback" aria-labelledby="feedback-title">
-        <MessageSquareHeart :size="20" class="feedback-icon" aria-hidden="true" />
-        <div>
-          <h2 id="feedback-title">Got feedback?</h2>
-          <p class="muted">
-            Found a bug, missing a feature, or have an idea? Write to
-            <a class="selectable" :href="feedbackLink">{{ FEEDBACK_EMAIL }}</a>. It helps decide what comes next.
-          </p>
-        </div>
-      </section>
     </main>
-    <footer class="muted small">
-      <span v-if="totalUsed != null" data-testid="storage-total">Stored locally in this browser · {{ fmtBytes(totalUsed) }} used</span>
-      <button class="btn ghost danger wipe" data-testid="wipe-all" @click="askWipe"><Trash2 :size="13" /> Delete everything…</button>
+    <footer class="foot">
+      <p class="feedback" data-testid="feedback">
+        <MessageSquareHeart :size="15" aria-hidden="true" />
+        <span>
+          <b>Got feedback?</b> Bugs, ideas and wishes are all welcome at
+          <a class="selectable" :href="feedbackLink">{{ FEEDBACK_EMAIL }}</a>
+        </span>
+      </p>
+      <div class="storage">
+        <span v-if="totalUsed != null" data-testid="storage-total">Stored in this browser · {{ fmtBytes(totalUsed) }}</span>
+        <button class="btn ghost wipe" data-testid="wipe-all" @click="askWipe"><Trash2 :size="13" /> Delete everything…</button>
+      </div>
     </footer>
 
     <Modal v-if="showNew" title="New project" @close="showNew = false">
@@ -643,6 +641,15 @@ h1 {
   .presets {
     grid-template-columns: 1fr;
   }
+  .foot {
+    flex-direction: column;
+    width: auto;
+    margin: 0 max(12px, env(safe-area-inset-right, 0px)) 0 max(12px, env(safe-area-inset-left, 0px));
+    text-align: center;
+  }
+  .feedback svg {
+    display: none;
+  }
 }
 .empty {
   display: grid;
@@ -668,46 +675,60 @@ h1 {
   display: flex;
   gap: 10px;
 }
-footer {
+/* One quiet line under the projects, as wide as they are: feedback on the left, storage on the right. */
+.foot {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: center;
-  gap: 4px 12px;
-  text-align: center;
-  padding: 12px;
+  justify-content: space-between;
+  gap: 8px 24px;
+  /* Lined up with the grid above it (main's 1400px less its 28px padding each side). */
+  width: calc(100% - 56px);
+  max-width: 1344px;
+  margin: 0 auto;
+  padding: 14px 0 calc(14px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--line);
+  color: var(--text-2);
+  font-size: 12px;
 }
 .feedback {
   display: flex;
-  gap: 12px;
-  align-items: flex-start;
-  max-width: 560px;
-  margin: 40px auto 0;
-  padding: 14px 16px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--bg-1);
-}
-.feedback h2 {
-  margin: 0 0 2px;
-  font-size: 14px;
-}
-.feedback p {
+  align-items: center;
+  gap: 8px;
   margin: 0;
+}
+.feedback svg {
+  flex: none;
+  color: var(--accent);
+}
+.feedback b {
+  color: var(--text-1);
+  font-weight: 600;
 }
 .feedback a {
   color: var(--accent);
+  text-decoration: none;
   overflow-wrap: anywhere;
 }
-.feedback-icon {
-  flex: none;
-  margin-top: 1px;
-  color: var(--accent);
+.feedback a:hover {
+  text-decoration: underline;
 }
+.storage {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+/* Destructive, so it doesn't shout: grey until pointed at. */
 .wipe {
   height: 26px;
   padding: 0 8px;
   font-size: 12px;
+  color: var(--text-2);
+}
+.wipe:hover:not(:disabled),
+.wipe:focus-visible {
+  color: var(--danger);
 }
 .wipe-blocked {
   margin: 12px 0 0;

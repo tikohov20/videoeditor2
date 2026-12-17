@@ -73,7 +73,7 @@ test.describe('saved projects', () => {
     const kb = parseInt(await size.innerText());
     expect(kb).toBeGreaterThanOrEqual(155);
     expect(kb).toBeLessThan(1000);
-    await expect(page.getByTestId('storage-total')).toContainText(`${kb} KB used`);
+    await expect(page.getByTestId('storage-total')).toHaveText(`Stored in this browser · ${kb} KB`);
   });
 
   test('everything stored can be deleted from the projects page, in every open tab', async ({ page, context }) => {
