@@ -158,7 +158,10 @@ onBeforeUnmount(() => {
 
 const nodesNow = computed<SceneNode[]>(() => buildScene(editor.project.value, sceneTime(editor.slowTime.value)));
 /** Live transform while dragging (avoids waiting for slowTime). */
+const NO_NODES: SceneNode[] = [];
 const selectedNodes = computed(() => {
+  // Nothing selected: no scene to build, and no re-render of the overlay on every frame of playback.
+  if (!editor.selection.value.length) return NO_NODES;
   void editor.time.value;
   const sel = new Set(editor.selection.value);
   // The outline shows where the clip rests, so handles stay usable while an entrance has it elsewhere or tiny.
@@ -490,7 +493,7 @@ const handleSize = 9;
         class="frame"
         :style="{ left: view.offsetX + 'px', top: view.offsetY + 'px', width: settings.width * view.scale + 'px', height: settings.height * view.scale + 'px' }"
       >
-        <canvas ref="canvas" class="canvas" data-testid="viewer-canvas" />
+        <canvas ref="canvas" class="canvas" role="img" aria-label="Video preview" data-testid="viewer-canvas" />
         <svg ref="overlay" class="overlay" :width="settings.width * view.scale" :height="settings.height * view.scale" @pointerdown="onPointerDown" @dblclick="onDblClick">
           <rect class="hit" x="0" y="0" width="100%" height="100%" />
           <template v-for="g in guides" :key="g.axis + g.pos">
@@ -579,6 +582,8 @@ const handleSize = 9;
 
 <style scoped>
 .viewer-wrap {
+  /* The transport lays itself out by the width it gets, not the window's. */
+  container: viewer / inline-size;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -669,6 +674,12 @@ const handleSize = 9;
   border-radius: 6px;
   background: rgba(10, 11, 14, 0.8);
   z-index: 3;
+}
+/* On a phone the picture needs the room more than the zoom buttons do. */
+@container viewer (max-width: 480px) {
+  .view-zoom {
+    display: none;
+  }
 }
 .view-zoom .pct {
   min-width: 40px;

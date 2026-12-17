@@ -4,8 +4,9 @@
  */
 import { shallowRef } from 'vue';
 import type { Id, Project } from '../core/types';
-import { downloadBlob, ExportCancelled, exportAudio, exportGif, exportProject, type AudioFormat, type ExportOptions, type ExportResult } from '../engine/export/exporter';
-import { describeError } from '../engine/media/codecs';
+// Types only: the exporter and the media library behind it load when an export starts, not with the project list.
+import type { AudioFormat, ExportOptions, ExportResult } from '../engine/export/exporter';
+import { downloadBlob } from '../engine/export/download';
 import { repository } from './repository';
 
 export type ExportFormat = 'video' | 'audio' | 'gif';
@@ -63,19 +64,21 @@ export async function startExport(format: ExportFormat, project: Project, baseNa
       update({ progress: p.fraction, stage: p.stage === 'video' ? rendering : 'Finalizing', elapsed: performance.now() - started });
     },
   };
+  const ex = await import('../engine/export/exporter');
   try {
     let result: ExportResult;
-    if (format === 'audio') result = await exportAudio(project, getBlob, { from: options.from, to: options.to, format: options.audioFormat, ...shared });
-    else if (format === 'gif') result = await exportGif(project, getBlob, { ...options, fps: Math.min(options.fps, 20), ...shared });
-    else result = await exportProject(project, getBlob, { ...options, ...shared });
+    if (format === 'audio') result = await ex.exportAudio(project, getBlob, { from: options.from, to: options.to, format: options.audioFormat, ...shared });
+    else if (format === 'gif') result = await ex.exportGif(project, getBlob, { ...options, fps: Math.min(options.fps, 20), ...shared });
+    else result = await ex.exportProject(project, getBlob, { ...options, ...shared });
     update({ state: 'done', progress: 1, result });
     downloadResult();
   } catch (e) {
-    if (e instanceof ExportCancelled) {
+    if (e instanceof ex.ExportCancelled) {
       exportJob.value = null;
       return;
     }
     console.error(e);
+    const { describeError } = await import('../engine/media/codecs');
     update({ state: 'error', error: describeError(e) });
   }
 }

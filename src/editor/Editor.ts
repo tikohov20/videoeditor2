@@ -58,8 +58,6 @@ export interface AssetPreview {
   thumbUrl?: string;
   filmstrip?: Filmstrip & { url: string };
   peaks?: Float32Array;
-  /** 0..1 while a low-resolution preview copy is being made. */
-  proxyProgress?: number;
 }
 
 interface Transaction {
@@ -69,6 +67,8 @@ interface Transaction {
 }
 
 const AUTOSAVE_DELAY = 600;
+/** After a failed save, try again after this long, doubling up to a minute. */
+const SAVE_RETRY_MS = 3000;
 const THUMB_INTERVAL = 4000;
 /** How far ahead of a cut the next clip starts decoding. */
 const PREROLL_MS = 800;
@@ -129,6 +129,11 @@ export class Editor {
   readonly saveStatus = shallowRef<SaveStatus>('saved');
   readonly imports = shallowRef<ImportJob[]>([]);
   readonly previews = shallowRef<Record<Id, AssetPreview>>({});
+  /**
+   * 0..1 per asset while a low-resolution preview copy is being made. Apart from `previews`, which the timeline
+   * reads, and moved in whole percents: the encoder reports every frame.
+   */
+  readonly proxyProgress = shallowRef<Record<Id, number>>({});
   readonly canUndo = shallowRef(false);
   readonly canRedo = shallowRef(false);
   /** Bumped when media finished loading/decoding (viewer re-renders). */
@@ -155,6 +160,8 @@ export class Editor {
   private tx: Transaction | null = null;
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
   private savePromise: Promise<void> | null = null;
+  /** Failed saves in a row: the first one is reported, and retries back off. */
+  private saveFailures = 0;
   private lastThumbAt = 0;
   private clipboard: Clip[] = [];
   private raf = 0;
@@ -197,7 +204,8 @@ export class Editor {
   private releaseIdleDecoders() {
     const t = this.time.value;
     const nodes = [...buildScene(this.project.value, t), ...buildScene(this.project.value, t + PREROLL_MS)];
-    this.media.releaseIdle(undefined, new Set(nodes.map((n) => n.clip.id)));
+    const assets = new Set(nodes.flatMap((n) => [n.asset?.id, n.matte?.asset?.id]).filter((id): id is Id => !!id));
+    this.media.releaseIdle(undefined, new Set(nodes.map((n) => n.clip.id)), assets);
   }
 
   // ==========================================================================
@@ -317,6 +325,8 @@ export class Editor {
   // ==========================================================================
 
   private scheduleSave() {
+    // A closed editor must never write: the project may be open again in a new one by now.
+    if (this.disposed) return;
     this.saveStatus.value = 'dirty';
     if (this.saveTimer) clearTimeout(this.saveTimer);
     this.saveTimer = setTimeout(() => void this.save(), AUTOSAVE_DELAY);
@@ -328,20 +338,27 @@ export class Editor {
       clearTimeout(this.saveTimer);
       this.saveTimer = null;
     }
-    if (this.savePromise) await this.savePromise;
-    if (this.saveStatus.value === 'saved') return;
+    // One save at a time: callers that arrive during one wait for it, then only one of them saves again.
+    while (this.savePromise) await this.savePromise;
+    if (this.saveStatus.value === 'saved' || this.disposed) return;
     const p = { ...this.project.value, updatedAt: Date.now() };
     this.saveStatus.value = 'saving';
     this.savePromise = (async () => {
       try {
         await this.repo.saveProject(p);
+        this.saveFailures = 0;
         // Only mark saved if nothing changed while saving.
         if (this.saveStatus.value === 'saving') this.saveStatus.value = 'saved';
         if (Date.now() - this.lastThumbAt > THUMB_INTERVAL) void this.saveProjectThumbnail();
       } catch (e) {
         console.error('[Editor] save failed', e);
         this.saveStatus.value = 'error';
-        this.toast('Could not save project: ' + ((e as Error).message || e), 'error');
+        if (this.saveFailures++ === 0) this.toast(`Could not save the project. ${describeError(e)} Your changes are kept here and saving will be retried.`, 'error');
+        // Keep trying in the background: storage may be freed, or the problem may pass.
+        if (!this.disposed && !this.saveTimer) {
+          const wait = Math.min(60_000, SAVE_RETRY_MS * 2 ** (this.saveFailures - 1));
+          this.saveTimer = setTimeout(() => void this.save(), wait);
+        }
       } finally {
         this.savePromise = null;
       }
@@ -596,14 +613,19 @@ export class Editor {
         try {
           const { asset, thumbnail, warning } = await probeFile(file);
           const projectId = this.project.value.id;
+          if (this.disposed) return;
           await this.repo.putMedia(projectId, asset.id, file);
+          // Left the project meanwhile: the file is no use to anyone now.
+          if (this.disposed) return void this.repo.deleteMedia(asset.id).catch(() => {});
           // Read media back from storage from now on. A picked File stops being readable when the file on
           // disk changes or moves, or when a cloud drive evicts it, which silences playback mid-session.
           const stored = (await this.repo.getMedia(asset.id)) ?? file;
+          if (this.disposed) return void this.repo.deleteMedia(asset.id).catch(() => {});
           this.media.addBlob(asset.id, stored);
           if (thumbnail) {
-            await this.repo.putDerived(projectId, derivedKeys.assetThumb(asset.id), thumbnail);
             this.setPreview(asset.id, { thumbUrl: URL.createObjectURL(thumbnail) });
+            // Only a cache: when it can't be stored (say storage is nearly full) the import still goes ahead.
+            await this.repo.putDerived(projectId, derivedKeys.assetThumb(asset.id), thumbnail).catch((e) => console.warn('[Editor] thumbnail not stored', e));
           }
           this.apply(`Import ${asset.name}`, (p) => cmd.addAsset(p, asset));
           out.push(asset);
@@ -632,6 +654,15 @@ export class Editor {
     if (!fps || fps === p.settings.fps) return;
     this.apply('Frame rate', (proj) => cmd.updateSettings(proj, { fps }));
     this.toast(`Project frame rate set to ${fps} fps, to match "${asset.name}"`);
+  }
+
+  private setProxyProgress(assetId: Id, fraction: number | undefined) {
+    const current = this.proxyProgress.value[assetId];
+    if (fraction != null && current != null && Math.round(fraction * 100) === Math.round(current * 100)) return;
+    const next = { ...this.proxyProgress.value };
+    if (fraction == null) delete next[assetId];
+    else next[assetId] = fraction;
+    this.proxyProgress.value = next;
   }
 
   private setPreview(assetId: Id, patch: AssetPreview) {
@@ -664,9 +695,9 @@ export class Editor {
   private async generateProxy(asset: Asset, blob: Blob) {
     if (!needsProxy(asset) || typeof Worker === 'undefined') return;
     const pid = this.project.value.id;
-    this.setPreview(asset.id, { proxyProgress: 0 });
+    this.setProxyProgress(asset.id, 0);
     try {
-      const proxy = await this.proxyJobs.run({ kind: 'proxy', blob }, (fraction) => this.setPreview(asset.id, { proxyProgress: fraction }));
+      const proxy = await this.proxyJobs.run({ kind: 'proxy', blob }, (fraction) => this.setProxyProgress(asset.id, fraction));
       if (proxy && !this.disposed) {
         await this.repo.putDerived(pid, derivedKeys.proxy(asset.id), proxy);
         this.media.setProxy(asset.id, proxy);
@@ -674,7 +705,7 @@ export class Editor {
     } catch (e) {
       if (!this.disposed) console.warn('[Editor] preview copy failed', e);
     }
-    if (!this.disposed) this.setPreview(asset.id, { proxyProgress: undefined });
+    if (!this.disposed) this.setProxyProgress(asset.id, undefined);
   }
 
   /** Load cached thumbnails/filmstrips/peaks for all assets (regenerates missing ones). */
@@ -813,6 +844,25 @@ export class Editor {
     });
     if (!changed) this.toast('Move the playhead over a clip to split it');
     else if (sel.length) this.select(newIds);
+  }
+
+  /** Cut every clip under the playhead, on all unlocked tracks, whatever is selected. */
+  splitAllAtPlayhead() {
+    const t = snapToFrame(this.time.value, this.project.value.settings.fps);
+    if (!this.apply('Split all tracks', (p) => cmd.splitAt(p, t).project)) this.toast('Move the playhead over a clip to split it');
+  }
+
+  /** Select every clip from the playhead on, to move the rest of the edit along together. */
+  selectFromPlayhead() {
+    const t = this.time.value;
+    this.select(Object.values(this.project.value.clips).filter((c) => c.start >= t - 0.5).map((c) => c.id));
+  }
+
+  /** Move the selected clips in time by whole frames. Nothing moves when another clip is in the way. */
+  nudgeInTime(frames: number) {
+    const ids = this.selection.value;
+    if (!ids.length) return;
+    this.apply('Move clips', (p) => cmd.moveClipsBy(p, ids, (frames * 1000) / p.settings.fps));
   }
 
   deleteSelection(ripple = this.rippleMode.value) {
@@ -1371,6 +1421,9 @@ export class Editor {
   }
 
   async dispose() {
+    // A recording in progress is kept: it goes into the project before it closes.
+    if (this.recorder) await this.finishRecording(this.recorder).catch(() => {});
+    this.recordCancelled = true;
     this.pause();
     if (this.idleTimer) clearInterval(this.idleTimer);
     this.ai.cancel();

@@ -19,13 +19,16 @@ Built with Vue 3 + TypeScript, WebCodecs (via [mediabunny](https://mediabunny.de
 - **Smart tools** — auto-captions, background removal, removing pauses and filler words, noise reduction,
   lowering music under speech and beat markers. Models run on your device and download once, when first used.
 - **Workflow** — templates, ripple mode, moving selections across tracks, crop handles on the preview,
-  exports that keep running while you edit, and a layout for phones and tablets.
+  exports that keep running while you edit, and a layout for phones and tablets: either way up, with the
+  inspector opening under the preview, finger-sized controls, swipe to scroll and pinch to zoom the timeline
+  (swiping over a clip scrolls; tap it first to drag it).
 - **Formats** — ProRes and Dolby Digital sound through optional decoders, clear messages when a file or its sound
   can't be played and why, and screen and camera recording.
 - **Output** — video (copied without re-encoding when possible), transparent WebM, audio as M4A, MP3, FLAC or WAV,
   animated GIF, PNG frames, subtitle tracks and SRT/VTT files, and `.vproj` project backups.
 - **Timeline** — multiple video and audio tracks, drag clips (also across tracks), trim edges,
-  split (`S`), ripple delete, duplicate, copy/paste, snapping to clip edges and the playhead,
+  split (`S`; `Shift+S` cuts every track), ripple delete, duplicate, copy/paste, select from the playhead on
+  (`Shift+A`), move the selection by frames (`,` and `.`; `Shift` for ten), snapping to clip edges and the playhead,
   zoom (`Ctrl/⌘ + wheel`), track hide / mute / lock.
 - **Canvas** — select, move, resize (corner = uniform, edge = stretch, `Shift` free, `Alt` from center),
   rotate (`Shift` = 15° steps), alignment guides to canvas and other clips. Moving and resizing both catch on

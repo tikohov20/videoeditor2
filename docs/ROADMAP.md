@@ -37,5 +37,5 @@
 4. **Beat sync:** cut clips to the beat markers automatically.
 5. **Template gallery with previews**, and saving your own projects as templates.
 6. **Crop and green screen keyframes**, and smooth speed ramps.
-7. **Touch gestures:** pinch to zoom the timeline and preview. Phone layout works, but is only tested in an
-   emulated phone browser.
+7. **Touch gestures:** pinch to zoom the preview (the timeline pinches already), and a bar of clip actions
+   at the bottom on phones. The phone layout is only tested in an emulated phone browser so far.

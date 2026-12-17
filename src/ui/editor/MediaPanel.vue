@@ -12,7 +12,7 @@ import ShapeIcon from './ShapeIcon.vue';
 import EffectThumb from './EffectThumb.vue';
 import AutoCaptionDialog from './AutoCaptionDialog.vue';
 import { captionCues, toSrt, toWebVtt } from '../../core/subtitles';
-import { downloadBlob } from '../../engine/export/exporter';
+import { downloadBlob } from '../../engine/export/download';
 import type { Asset } from '../../core/types';
 
 const editor = useEditor();
@@ -25,11 +25,15 @@ const selectedFilter = computed(() => {
 const dragging = ref(false);
 const fileInput = ref<HTMLInputElement | null>(null);
 
-const assets = computed(() => Object.values(editor.project.value.assets).filter((a) => !a.matteOf).sort((a, b) => b.createdAt - a.createdAt));
-const usage = computed(() => {
+// Edits replace the project on every drag step; these stay the same objects unless what they show changed,
+// so the media cards don't re-render while clips are being moved.
+const assetMap = computed(() => editor.project.value.assets);
+const assets = computed(() => Object.values(assetMap.value).filter((a) => !a.matteOf).sort((a, b) => b.createdAt - a.createdAt));
+const usage = computed<Record<string, number>>((previous) => {
   const counts: Record<string, number> = {};
   for (const c of Object.values(editor.project.value.clips)) if (c.type === 'media') counts[c.assetId] = (counts[c.assetId] ?? 0) + 1;
-  return counts;
+  const same = previous && Object.keys(previous).length === Object.keys(counts).length && Object.entries(counts).every(([id, n]) => previous[id] === n);
+  return same ? previous : counts;
 });
 
 function onFiles(files: FileList | File[] | null | undefined) {
@@ -47,7 +51,7 @@ function onDragStart(e: DragEvent, a: Asset) {
 }
 /** Removing media also removes its clips, so ask first when it is in use. */
 const showCaptions = ref(false);
-const hasCaptions = computed(() => captionCues(editor.project.value).length > 0);
+const hasCaptions = computed(() => Object.values(editor.project.value.clips).some((c) => c.type === 'text' && !!c.caption && !!c.text.trim()));
 function downloadCaptions(format: 'srt' | 'vtt') {
   const cues = captionCues(editor.project.value);
   const text = format === 'srt' ? toSrt(cues) : toWebVtt(cues);
@@ -104,20 +108,23 @@ function addTextPreset(p: (typeof TEXT_PRESETS)[number]) {
   editor.addText(p.text, editor.time.value, p.style);
 }
 /** Media load errors (re-evaluated whenever media state changes). */
-const errors = computed(() => {
+const errors = computed<Map<string, string>>((previous) => {
   void editor.mediaVersion.value;
-  return new Map(editor.media.errors);
+  const now = editor.media.errors;
+  // The version also moves on every decoded frame; only a change in the errors themselves should re-render.
+  if (previous && previous.size === now.size && [...now].every(([id, m]) => previous.get(id) === m)) return previous;
+  return new Map(now);
 });
 </script>
 
 <template>
   <aside class="panel">
     <nav class="tabs" role="tablist">
-      <button role="tab" :class="{ active: tab === 'media' }" @click="tab = 'media'"><Film :size="15" /> Media</button>
-      <button role="tab" :class="{ active: tab === 'text' }" @click="tab = 'text'"><Type :size="15" /> Text</button>
-      <button role="tab" :class="{ active: tab === 'elements' }" @click="tab = 'elements'"><Square :size="15" /> Elements</button>
-      <button role="tab" :class="{ active: tab === 'transitions' }" @click="tab = 'transitions'"><Blend :size="15" /> Transitions</button>
-      <button role="tab" :class="{ active: tab === 'filters' }" @click="tab = 'filters'"><Wand2 :size="15" /> Filters</button>
+      <button role="tab" :aria-selected="tab === 'media'" :class="{ active: tab === 'media' }" @click="tab = 'media'"><Film :size="15" /> Media</button>
+      <button role="tab" :aria-selected="tab === 'text'" :class="{ active: tab === 'text' }" @click="tab = 'text'"><Type :size="15" /> Text</button>
+      <button role="tab" :aria-selected="tab === 'elements'" :class="{ active: tab === 'elements' }" @click="tab = 'elements'"><Square :size="15" /> Elements</button>
+      <button role="tab" :aria-selected="tab === 'transitions'" :class="{ active: tab === 'transitions' }" @click="tab = 'transitions'"><Blend :size="15" /> Transitions</button>
+      <button role="tab" :aria-selected="tab === 'filters'" :class="{ active: tab === 'filters' }" @click="tab = 'filters'"><Wand2 :size="15" /> Filters</button>
     </nav>
 
     <section v-if="tab === 'media'" class="content" :class="{ dragging }" @dragover="onDragOver" @dragleave="dragExited($event) && (dragging = false)" @drop.prevent="onDrop">
@@ -159,7 +166,7 @@ const errors = computed(() => {
             <component :is="kindIcon[a.kind]" v-else :size="22" class="muted" />
             <span v-if="a.durationMs && a.kind !== 'image'" class="dur">{{ formatDuration(a.durationMs) }}</span>
             <span v-if="usage[a.id]" class="used" :title="`Used ${usage[a.id]}× in timeline`">{{ usage[a.id] }}</span>
-            <span v-if="editor.previews.value[a.id]?.proxyProgress != null" class="optimizing" data-testid="proxy-status" title="Making a smaller copy for smooth previewing. Export uses the original.">Optimizing {{ Math.round(editor.previews.value[a.id]!.proxyProgress! * 100) }}%</span>
+            <span v-if="editor.proxyProgress.value[a.id] != null" class="optimizing" data-testid="proxy-status" title="Making a smaller copy for smooth previewing. Export uses the original.">Optimizing {{ Math.round(editor.proxyProgress.value[a.id] * 100) }}%</span>
             <span v-if="errors.has(a.id)" class="bad" :title="errors.get(a.id)"><AlertTriangle :size="14" /></span>
             <div class="actions">
               <button class="icon-btn sm add" title="Add at playhead" data-testid="add-asset" @click.stop="editor.addAssetToTimeline(a.id)"><Plus :size="15" /></button>
@@ -177,7 +184,7 @@ const errors = computed(() => {
     <section v-else-if="tab === 'text'" class="content">
       <label class="btn import" title="SRT or VTT file: each caption becomes a text clip on a new track">
         <Subtitles :size="15" /> Import captions
-        <input type="file" accept=".srt,.vtt,text/vtt" hidden data-testid="caption-input" @change="onCaptionFile" />
+        <input type="file" accept=".srt,.vtt,text/vtt" class="visually-hidden" data-testid="caption-input" @change="onCaptionFile" />
       </label>
       <button class="btn import" data-testid="auto-captions" title="Turn speech on the timeline into captions" @click="showCaptions = true"><Sparkles :size="15" /> Auto-captions</button>
       <AutoCaptionDialog v-if="showCaptions" @close="showCaptions = false" />
@@ -481,7 +488,8 @@ const errors = computed(() => {
   opacity: 0;
   transition: opacity 0.1s;
 }
-.asset:hover .actions {
+.asset:hover .actions,
+.asset:focus-within .actions {
   opacity: 1;
 }
 @media (pointer: coarse) {

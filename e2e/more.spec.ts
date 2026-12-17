@@ -642,7 +642,7 @@ test.describe('captions', () => {
     await page.getByTestId('caption-input').setInputFiles([path]);
     await expect(clips(page)).toHaveCount(2);
     await expect(clips(page).first()).toContainText('Hello there');
-    await expect(page.getByRole('status')).toContainText('Added 2 captions');
+    await expect(page.getByTestId('toast')).toContainText('Added 2 captions');
     await page.keyboard.press('ControlOrMeta+z');
     await expect(clips(page)).toHaveCount(0);
   });
@@ -650,7 +650,7 @@ test.describe('captions', () => {
   test('a file without captions says so', async ({ page }) => {
     await tab(page, 'Text');
     await page.getByTestId('caption-input').setInputFiles([fixture('notes.txt')]);
-    await expect(page.getByRole('status')).toContainText('No captions found');
+    await expect(page.getByTestId('toast')).toContainText('No captions found');
   });
 });
 

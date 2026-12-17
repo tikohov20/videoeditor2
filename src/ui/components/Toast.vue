@@ -20,7 +20,7 @@ watch(
 
 <template>
   <Transition name="toast">
-    <div v-if="visible" :key="visible.id" class="toast" :class="visible.kind" role="status" @click="visible = null">
+    <div v-if="visible" :key="visible.id" class="toast" data-testid="toast" :class="visible.kind" :role="visible.kind === 'error' ? 'alert' : 'status'" @click="visible = null">
       {{ visible.text }}
     </div>
   </Transition>
@@ -30,7 +30,7 @@ watch(
 .toast {
   position: fixed;
   left: 50%;
-  bottom: 24px;
+  bottom: calc(24px + env(safe-area-inset-bottom, 0px));
   transform: translateX(-50%);
   max-width: min(560px, calc(100vw - 32px));
   padding: 9px 14px;

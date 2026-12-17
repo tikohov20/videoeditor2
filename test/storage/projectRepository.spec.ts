@@ -57,6 +57,27 @@ describe('ProjectRepository', () => {
     expect((await repo.listProjects()).map((p) => p.id)).toEqual([copy.id]);
   });
 
+  it('measures the space each project takes, media and cached previews included', async () => {
+    const repo = freshRepo();
+    const { project, asset } = projectWith('image', [{ start: 0 }]);
+    const empty = createProject('Empty');
+    await repo.saveProject(project);
+    await repo.saveProject(empty);
+    await repo.putMedia(project.id, asset.id, new Blob([new Uint8Array(1_000_000)]));
+    await repo.putDerived(project.id, derivedKeys.assetThumb(asset.id), new Blob([new Uint8Array(20_000)]));
+    await repo.putDerived(project.id, derivedKeys.peaks(asset.id), new Float32Array(1000));
+
+    const sizes = await repo.projectSizes();
+    const doc = JSON.stringify(project).length;
+    expect(sizes[project.id]).toBeGreaterThan(1_024_000);
+    expect(sizes[project.id]).toBeLessThan(1_024_000 + doc * 2);
+    expect(sizes[empty.id]).toBeGreaterThan(0);
+    expect(sizes[empty.id]).toBeLessThan(5_000);
+
+    await repo.deleteProject(project.id);
+    expect(Object.keys(await repo.projectSizes())).toEqual([empty.id]);
+  });
+
   it('summarises projects', async () => {
     const repo = freshRepo();
     const { project } = projectWith('image', [{ start: 0 }, { start: 5000 }]);

@@ -6,17 +6,41 @@ defineProps<{ title: string; width?: number }>();
 const emit = defineEmits<{ close: [] }>();
 const panel = ref<HTMLElement | null>(null);
 
+/** Where focus was before the dialog opened: it goes back there when the dialog closes. */
+let opener: HTMLElement | null = null;
+const FOCUSABLE = 'button:not(:disabled), [href], input:not(:disabled):not([type="hidden"]), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
+
 function onKey(e: KeyboardEvent) {
   if (e.key === 'Escape') {
     e.stopPropagation();
     emit('close');
+    return;
+  }
+  // Tab cycles within the dialog, never to the page behind it.
+  if (e.key === 'Tab' && panel.value) {
+    const items = [...panel.value.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => el.offsetParent !== null || el.classList.contains('visually-hidden'));
+    if (!items.length) return;
+    const first = items[0];
+    const last = items[items.length - 1];
+    const inside = panel.value.contains(document.activeElement);
+    if (e.shiftKey && (document.activeElement === first || !inside)) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && (document.activeElement === last || !inside)) {
+      e.preventDefault();
+      first.focus();
+    }
   }
 }
 onMounted(() => {
+  opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   window.addEventListener('keydown', onKey, true);
   panel.value?.querySelector<HTMLElement>('[autofocus], input, button.primary')?.focus();
 });
-onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true));
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onKey, true);
+  if (opener?.isConnected) opener.focus({ preventScroll: true });
+});
 </script>
 
 <template>
@@ -48,6 +72,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true));
 .modal {
   max-width: calc(100vw - 32px);
   max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px);
   display: flex;
   flex-direction: column;
   background: var(--bg-2);

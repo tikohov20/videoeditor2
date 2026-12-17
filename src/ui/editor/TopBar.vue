@@ -41,7 +41,7 @@ async function back() {
 
 <template>
   <header class="bar">
-    <button class="btn ghost" title="Back to projects" @click="back"><ChevronLeft :size="16" /> Projects</button>
+    <button class="btn ghost back" title="Back to projects" aria-label="Back to projects" @click="back"><ChevronLeft :size="16" /> <span class="label">Projects</span></button>
     <div class="divider" />
     <input
       v-if="editingName"
@@ -53,7 +53,7 @@ async function back() {
       @keydown.esc="editingName = false"
     />
     <button v-else class="name" title="Rename project" data-testid="project-name" @click="startEdit">{{ editor.project.value.name }}</button>
-    <span class="status" :class="status.cls" :title="status.text" data-testid="save-status"><component :is="status.icon" :size="14" /> {{ status.text }}</span>
+    <span class="status" :class="status.cls" :title="status.text" data-testid="save-status"><component :is="status.icon" :size="14" /> <span class="label">{{ status.text }}</span></span>
 
     <div class="spacer" />
 
@@ -70,21 +70,6 @@ async function back() {
 </template>
 
 <style scoped>
-@media (max-width: 820px) {
-  .status,
-  .bar .btn.primary :deep(svg) {
-    display: none;
-  }
-  .name {
-    max-width: 90px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .bar .icon-btn[title^='Keyboard'] {
-    display: none;
-  }
-}
 .bar {
   display: flex;
   align-items: center;
@@ -133,5 +118,39 @@ async function back() {
 }
 .spacer {
   flex: 1;
+}
+/* After the rules above, so these win on small screens. */
+@media (max-width: 820px) {
+  .bar {
+    gap: 2px;
+    padding: 0 6px;
+    /* Clear of the notch when a phone is on its side. */
+    padding: 0 max(6px, env(safe-area-inset-right)) 0 max(6px, env(safe-area-inset-left));
+  }
+  .back {
+    padding: 0 6px;
+  }
+  .back .label,
+  .status .label,
+  .bar .btn.primary :deep(svg),
+  .bar .icon-btn[title^='Keyboard'] {
+    display: none;
+  }
+  .divider {
+    margin: 0 2px;
+  }
+  .name {
+    min-width: 0;
+    max-width: none;
+    flex: 0 1 auto;
+  }
+  .name-input {
+    width: auto;
+    flex: 1;
+  }
+  .status {
+    margin-left: 0;
+    flex: none;
+  }
 }
 </style>

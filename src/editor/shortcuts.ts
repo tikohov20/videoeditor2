@@ -63,6 +63,16 @@ export function formatKey(key: string): string {
     .join(isMac ? '' : '+');
 }
 
+/**
+ * The element last pressed with a mouse, pen or finger, until Tab moves on. (`:focus-visible` can't tell: a key
+ * press makes the focused element match it.)
+ */
+let pressed: EventTarget | null = null;
+if (typeof document !== 'undefined') {
+  document.addEventListener('pointerdown', (e) => (pressed = e.target), true);
+  document.addEventListener('keydown', (e) => e.key === 'Tab' && (pressed = null), true);
+}
+
 function isTyping(e: KeyboardEvent): boolean {
   const t = e.target as HTMLElement | null;
   if (!t) return false;
@@ -70,7 +80,10 @@ function isTyping(e: KeyboardEvent): boolean {
   if (t.tagName === 'TEXTAREA' || t.tagName === 'SELECT') return true;
   if (t.tagName === 'INPUT') {
     const type = (t as HTMLInputElement).type;
-    return !['checkbox', 'radio', 'range', 'button', 'color'].includes(type);
+    // A slider reached by keyboard keeps the arrow keys, so it can be set without a mouse. One left focused
+    // by a mouse drag doesn't, and Home and End always go to the ends of the project.
+    if (type === 'range') return /^Arrow(Left|Right|Up|Down)$/.test(e.key) && t !== pressed;
+    return !['checkbox', 'radio', 'button', 'color'].includes(type);
   }
   return false;
 }
@@ -128,6 +141,11 @@ registerShortcut({ id: 'ripple', keys: ['r'], description: 'Toggle ripple mode',
   ed.toast(`Ripple mode ${ed.rippleMode.value ? 'on' : 'off'}`);
 } });
 registerShortcut({ id: 'split', keys: ['s', 'mod+b'], description: 'Split at playhead', group: 'Timeline', run: (ed) => ed.splitAtPlayhead() });
+registerShortcut({ id: 'split-all', keys: ['shift+s'], description: 'Split all tracks at playhead', group: 'Timeline', run: (ed) => ed.splitAllAtPlayhead() });
+registerShortcut({ id: 'select-forward', keys: ['shift+a'], description: 'Select clips from the playhead on', group: 'Timeline', run: (ed) => ed.selectFromPlayhead() });
+// Shift+comma is "<" on most keyboards, so both spellings are listed.
+registerShortcut({ id: 'move-earlier', repeatable: true, keys: [',', 'shift+<', 'shift+,'], description: 'Move selection 1 frame earlier (Shift = 10)', group: 'Timeline', run: (ed, e) => ed.nudgeInTime(e.shiftKey ? -10 : -1) });
+registerShortcut({ id: 'move-later', repeatable: true, keys: ['.', 'shift+>', 'shift+.'], description: 'Move selection 1 frame later (Shift = 10)', group: 'Timeline', run: (ed, e) => ed.nudgeInTime(e.shiftKey ? 10 : 1) });
 registerShortcut({ id: 'zoom-in', repeatable: true, keys: ['=', '+', 'mod+='], description: 'Zoom in', group: 'Timeline', run: (ed) => ed.zoomBy(1.25) });
 registerShortcut({ id: 'zoom-out', repeatable: true, keys: ['-', 'mod+-'], description: 'Zoom out', group: 'Timeline', run: (ed) => ed.zoomBy(1 / 1.25) });
 registerShortcut({ id: 'snap', keys: ['n'], description: 'Toggle snapping', group: 'Timeline', run: (ed) => {

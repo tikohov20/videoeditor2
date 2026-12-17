@@ -99,7 +99,8 @@ function drawWave() {
   }
 }
 const hasWave = computed(() => !!props.preview?.peaks && (kind.value === 'audio' || (kind.value === 'video' && props.asset?.hasAudio)));
-watch([() => props.preview?.peaks, visible, () => props.zoom, sourceStart, speed, () => (props.clip.type === 'media' ? props.clip.volume : 1), () => (props.clip.type === 'media' ? props.clip.keyframes.volume : undefined)], () => drawWave(), { flush: 'post' });
+// The visible range by value: moving a clip changes its position but not what part of it shows, so no redraw.
+watch([() => props.preview?.peaks, () => visible.value.a, () => visible.value.b, () => props.zoom, sourceStart, speed, () => (props.clip.type === 'media' ? props.clip.volume : 1), () => (props.clip.type === 'media' ? props.clip.keyframes.volume : undefined)], () => drawWave(), { flush: 'post' });
 onMounted(drawWave);
 
 // ---- keyframe markers ----
@@ -136,8 +137,8 @@ const kfMarks = computed(() => {
 
 <style scoped>
 .clip {
-  /* Dragging a clip by touch moves the clip; scrolling is for the empty parts of the timeline. */
-  touch-action: none;
+  /* By touch, swiping over a clip scrolls the timeline until the clip is selected; then a drag moves it. */
+  touch-action: pan-x pan-y;
   position: absolute;
   top: 2px;
   left: 0;
@@ -171,6 +172,7 @@ const kfMarks = computed(() => {
   background: repeating-linear-gradient(45deg, #3a1d22, #3a1d22 6px, #2a1418 6px, #2a1418 12px);
 }
 .clip.selected {
+  touch-action: none;
   border-color: white;
   box-shadow: 0 0 0 1px white inset;
   z-index: 2;

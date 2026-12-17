@@ -35,7 +35,7 @@ test.describe('editing', () => {
 
   test('import shows a friendly error for unsupported files', async ({ page }) => {
     await page.getByTestId('file-input').setInputFiles([fixture('notes.txt')]);
-    await expect(page.getByRole('status')).toContainText('is not a supported image, video or audio file');
+    await expect(page.getByTestId('toast')).toContainText('is not a supported image, video or audio file');
   });
 
   test('add media, preview renders, playback advances', async ({ page }) => {

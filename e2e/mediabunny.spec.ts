@@ -6,7 +6,7 @@ import { ALL_FORMATS, FilePathSource, Input } from 'mediabunny';
 import { addAsset, createProject, importFiles } from './helpers';
 
 const clips = (page: Page) => page.getByTestId('clip');
-const status = (page: Page) => page.getByRole('status');
+const status = (page: Page) => page.getByTestId('toast');
 
 /** Make the browser say it cannot decode or encode codecs whose string matches `pattern`. */
 function refuse(page: Page, api: 'VideoDecoder' | 'AudioDecoder' | 'AudioEncoder', pattern: string, untilFlag = false) {

@@ -102,7 +102,7 @@ test.describe('lowering music under other sound', () => {
     await addWav(page, wav('music', 3, tone));
     await page.waitForTimeout(800);
     await page.getByTestId('duck').click();
-    await expect(page.getByRole('status')).toContainText('No other sound');
+    await expect(page.getByTestId('toast')).toContainText('No other sound');
   });
 });
 
@@ -112,7 +112,7 @@ test.describe('beat markers', () => {
     await addWav(page, wav('clicks', 8, (t) => (t % 0.5 < 0.03 ? tone(t * 3) * 1.6 : 0)));
     await page.waitForTimeout(800);
     await page.getByTestId('mark-beats').click();
-    await expect(page.getByRole('status')).toContainText('120 BPM');
+    await expect(page.getByTestId('toast')).toContainText('120 BPM');
     await page.keyboard.press('Home');
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('ArrowDown');

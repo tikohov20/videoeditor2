@@ -36,14 +36,14 @@ const recordTitle = computed(() => {
       <span class="muted">/ {{ total }}</span>
     </div>
     <div class="controls">
-      <button class="icon-btn" :title="hasSelection ? 'Go to start of selection' : 'Go to start (Home)'" data-testid="go-start" @click="editor.seekToEdge('start')"><SkipBack :size="16" /></button>
+      <button class="icon-btn edge" :title="hasSelection ? 'Go to start of selection' : 'Go to start (Home)'" data-testid="go-start" @click="editor.seekToEdge('start')"><SkipBack :size="16" /></button>
       <button class="icon-btn" title="Previous frame (←)" @click="editor.stepFrames(-1)"><StepBack :size="16" /></button>
       <button class="play" :title="editor.playing.value ? 'Pause (Space)' : 'Play (Space)'" data-testid="play" @click="editor.togglePlay()">
         <Pause v-if="editor.playing.value" :size="18" />
         <Play v-else :size="18" />
       </button>
       <button class="icon-btn" title="Next frame (→)" @click="editor.stepFrames(1)"><StepForward :size="16" /></button>
-      <button class="icon-btn" :title="hasSelection ? 'Go to end of selection' : 'Go to end (End)'" data-testid="go-end" @click="editor.seekToEdge('end')"><SkipForward :size="16" /></button>
+      <button class="icon-btn edge" :title="hasSelection ? 'Go to end of selection' : 'Go to end (End)'" data-testid="go-end" @click="editor.seekToEdge('end')"><SkipForward :size="16" /></button>
       <button class="icon-btn" :class="{ active: editor.looping.value }" :title="`Loop ${hasSelection ? 'selection' : 'project'} (${formatKey('shift+l')})`" data-testid="loop" @click="editor.looping.value = !editor.looping.value"><Repeat :size="15" /></button>
       <button class="icon-btn" :class="{ recording: editor.recording.value }" :title="recordTitle" data-testid="record" @click="editor.toggleRecording()"><Square v-if="editor.recording.value" :size="13" fill="currentColor" /><Mic v-else :size="15" /></button>
       <button class="icon-btn" title="Save this frame as a PNG" data-testid="save-frame" @click="editor.saveFrame()"><Camera :size="15" /></button>
@@ -113,7 +113,7 @@ const recordTitle = computed(() => {
     opacity: 0.45;
   }
 }
-@media (max-width: 820px) {
+@container viewer (max-width: 640px) {
   .transport {
     grid-template-columns: auto 1fr;
     padding: 0 6px;
@@ -141,5 +141,11 @@ const recordTitle = computed(() => {
 .right {
   justify-self: end;
   font-size: 12px;
+}
+/* The narrowest phones: the jumps to the ends give way to the rest. */
+@container viewer (max-width: 400px) {
+  .edge {
+    display: none;
+  }
 }
 </style>

@@ -12,7 +12,14 @@ const scope = self as unknown as {
 
 scope.onmessage = async ({ data: { id, task } }) => {
   try {
-    const result = await runMediaTask(task, (fraction) => scope.postMessage({ type: 'progress', id, fraction }));
+    // Progress in whole percents: some tasks report every frame.
+    let last = -1;
+    const result = await runMediaTask(task, (fraction) => {
+      const pct = Math.round(fraction * 100);
+      if (pct === last) return;
+      last = pct;
+      scope.postMessage({ type: 'progress', id, fraction });
+    });
     scope.postMessage({ type: 'done', id, result });
   } catch (e) {
     scope.postMessage({ type: 'error', id, message: (e as Error).message || String(e) });

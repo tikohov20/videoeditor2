@@ -120,7 +120,8 @@ export class MediaManager {
   }
 
   private entryFor(clip: Clip, asset: Asset): Entry | null {
-    if (asset.kind === 'image') return this.load(asset, asset.id, this.shared, (b) => ImageSource.create(b));
+    // Previews never need a 12-megapixel photo at full size: 2048px keeps a slideshow's memory in check.
+    if (asset.kind === 'image') return this.load(asset, asset.id, this.shared, (b) => ImageSource.create(b, Math.max(2048, this.previewMaxSize)));
     if (asset.kind === 'gif') return this.load(asset, asset.id, this.shared, (b) => GifSource.create(b));
     if (asset.kind === 'video') return this.load(asset, clip.id, this.videos, (b) => VideoSource.create(b, this.previewMaxSize));
     return null;
@@ -194,10 +195,14 @@ export class MediaManager {
     for (const k of this.proxies.keys()) if (!assetIds.has(k)) this.proxies.delete(k);
   }
 
-  /** Forget a clip's video decoder when it has not been used for a while. */
-  releaseIdle(maxIdleMs = 15_000, keep: ReadonlySet<Id> = new Set()) {
+  /**
+   * Forget a clip's video decoder when it has not been used for a while, and decoded pictures (images, GIFs)
+   * after four times as long: they are quick to decode again but can take a lot of memory.
+   */
+  releaseIdle(maxIdleMs = 15_000, keep: ReadonlySet<Id> = new Set(), keepAssets: ReadonlySet<Id> = new Set()) {
     const now = performance.now();
     for (const [k, e] of this.videos) if (!keep.has(k) && now - e.lastUsed > maxIdleMs) this.drop(this.videos, k, e);
+    for (const [k, e] of this.shared) if (!keepAssets.has(k) && e.source && now - e.lastUsed > maxIdleMs * 4) this.drop(this.shared, k, e);
   }
 
   private enforceVideoLimit() {

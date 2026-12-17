@@ -122,6 +122,8 @@ function startScrub(e: PointerEvent) {
   border-color: var(--danger);
 }
 .lbl {
+  /* Sideways drags scrub the value; up and down still scroll the panel. */
+  touch-action: pan-y;
   padding: 0 4px 0 8px;
   color: var(--text-2);
   font-size: 11px;

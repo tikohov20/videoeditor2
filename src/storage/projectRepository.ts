@@ -41,6 +41,19 @@ export const derivedKeys = {
   proxy: (assetId: Id) => `proxy:${assetId}`,
 };
 
+/** Roughly how many bytes a stored value takes: blobs and typed arrays exactly, plain data approximately. */
+export function storedBytes(value: unknown, depth = 0): number {
+  if (value == null) return 0;
+  if (value instanceof Blob) return value.size;
+  if (value instanceof ArrayBuffer || ArrayBuffer.isView(value)) return value.byteLength;
+  if (typeof value === 'string') return value.length;
+  if (typeof value !== 'object') return 8;
+  if (depth > 8) return 0;
+  let n = 0;
+  for (const v of Array.isArray(value) ? value : Object.values(value)) n += storedBytes(v, depth + 1);
+  return n;
+}
+
 export function summarize(p: Project): ProjectSummary {
   return {
     id: p.id,
@@ -86,6 +99,25 @@ export class ProjectRepository {
       }
     }
     return out.sort((a, b) => b.updatedAt - a.updatedAt);
+  }
+
+  /**
+   * The space each project takes in this browser: its document, its media files (including ones removed from
+   * the project, which are still stored) and its cached previews. Media blobs aren't read, only measured.
+   */
+  async projectSizes(): Promise<Record<Id, number>> {
+    const db = await this.db();
+    const tx = db.transaction(['projects', 'media', 'derived']);
+    const [docs, media, derived] = await Promise.all([
+      promisify(tx.objectStore('projects').getAll()) as Promise<{ id: Id }[]>,
+      promisify(tx.objectStore('media').getAll()) as Promise<MediaRecord[]>,
+      promisify(tx.objectStore('derived').getAll()) as Promise<DerivedRecord[]>,
+    ]);
+    const sizes: Record<Id, number> = {};
+    for (const d of docs) sizes[d.id] = storedBytes(d);
+    for (const m of media) if (m.projectId in sizes) sizes[m.projectId] += m.blob?.size ?? 0;
+    for (const d of derived) if (d.projectId in sizes) sizes[d.projectId] += storedBytes(d.data);
+    return sizes;
   }
 
   async getProject(id: Id): Promise<Project | null> {

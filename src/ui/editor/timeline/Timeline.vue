@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue';
 import {
   AudioLines, Blend, Eye, EyeOff, Flag, ListStart, Lock, Magnet, Maximize2, Plus, Scissors, Trash2, Unlock, Volume2, VolumeX, ZoomIn, ZoomOut, Film,
 } from '@lucide/vue';
@@ -9,7 +9,7 @@ import ClipView from './ClipView.vue';
 import TimeRuler from './TimeRuler.vue';
 import TimelineMenu from './TimelineMenu.vue';
 import * as cmd from '../../../core/commands';
-import { clipAfter, clipEnd, clipSpeed, clipsOnTrack, createMediaClip, projectDuration, transitionSpan } from '../../../core/project';
+import { clipEnd, clipSpeed, clipsOnTrack, createMediaClip, projectDuration, transitionSpan } from '../../../core/project';
 import {
   collectSnapTargets, pxToTime, snapRange, snapTime, snapToFrame, timeToPx, zoomToFit, MAX_ZOOM, MIN_ZOOM,
 } from '../../../core/timeline';
@@ -19,12 +19,11 @@ import { vFocus } from '../../components/vFocus';
 
 const editor = useEditor();
 const scroller = ref<HTMLElement | null>(null);
-const narrowQuery = window.matchMedia('(max-width: 820px)');
-const narrow = ref(narrowQuery.matches);
-const onNarrowChange = () => (narrow.value = narrowQuery.matches);
-narrowQuery.addEventListener('change', onNarrowChange);
-onBeforeUnmount(() => narrowQuery.removeEventListener('change', onNarrowChange));
-const headerW = computed(() => (narrow.value ? 76 : 184));
+/** Narrow by the timeline's own width (a phone, or a phone on its side with the preview beside it). */
+const NARROW_PX = 600;
+const narrow = ref(window.innerWidth <= 820);
+const coarse = window.matchMedia('(pointer: coarse)').matches;
+const headerW = computed(() => (narrow.value ? (coarse ? 100 : 76) : 184));
 const RULER_H = 28;
 const laneHeight = (t: Track) => (t.kind === 'audio' ? 48 : 60);
 
@@ -67,10 +66,17 @@ function onScroll() {
 let ro: ResizeObserver | null = null;
 onMounted(() => {
   ro = new ResizeObserver(() => {
+    narrow.value = (scroller.value?.clientWidth ?? 800) < NARROW_PX;
     viewW.value = (scroller.value?.clientWidth ?? 800) - headerW.value;
   });
   ro.observe(scroller.value!);
+  narrow.value = scroller.value!.clientWidth < NARROW_PX;
   viewW.value = scroller.value!.clientWidth - headerW.value;
+  const el = scroller.value!;
+  el.addEventListener('touchstart', onTouchStart, { passive: false });
+  el.addEventListener('touchmove', onTouchMove, { passive: false });
+  el.addEventListener('touchend', onTouchEnd);
+  el.addEventListener('touchcancel', onTouchEnd);
   if (Object.keys(project.value.clips).length) fit();
   editor.zoomAnchored = zoomBy;
 });
@@ -108,6 +114,25 @@ function onWheel(e: WheelEvent) {
     const anchor = Math.max(0, e.clientX - rect.left - headerW.value);
     setZoomAround(zoom.value * Math.exp(-e.deltaY * 0.0025), anchor);
   }
+}
+
+/** Two fingers spread or pinched on the timeline zoom it around the point between them. */
+let pinch: { dist: number; zoom: number; anchor: number } | null = null;
+const touchDist = (t: TouchList) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+function onTouchStart(e: TouchEvent) {
+  if (e.touches.length !== 2) return;
+  e.preventDefault();
+  const rect = scroller.value!.getBoundingClientRect();
+  const mid = (e.touches[0].clientX + e.touches[1].clientX) / 2;
+  pinch = { dist: Math.max(1, touchDist(e.touches)), zoom: zoom.value, anchor: Math.max(0, mid - rect.left - headerW.value) };
+}
+function onTouchMove(e: TouchEvent) {
+  if (!pinch || e.touches.length !== 2) return;
+  if (e.cancelable) e.preventDefault();
+  setZoomAround((pinch.zoom * touchDist(e.touches)) / pinch.dist, pinch.anchor);
+}
+function onTouchEnd(e: TouchEvent) {
+  if (e.touches.length < 2) pinch = null;
 }
 
 function zoomBy(f: number) {
@@ -229,6 +254,7 @@ function watchLongPress(e: PointerEvent, clip: Clip) {
   const timer = setTimeout(() => {
     done();
     editor.cancel();
+    if (!selection.value.has(clip.id)) editor.select([clip.id]);
     menu.value = { x, y, clip };
   }, LONG_PRESS_MS);
   scrollerEl.addEventListener('pointermove', moved);
@@ -243,6 +269,12 @@ function onClipDown(e: PointerEvent, clip: Clip) {
   const additive = e.shiftKey || e.metaKey || e.ctrlKey;
   if (additive) {
     editor.toggleSelect(clip.id);
+    return;
+  }
+  // By touch, a swipe across a clip that isn't selected scrolls the timeline (ClipView lets the browser pan it):
+  // a tap selects the clip, and a selected clip is what a drag moves.
+  if (e.pointerType === 'touch' && !selection.value.has(clip.id)) {
+    pointerDrag(e, scroller.value!, { threshold: 10, onMove() {}, onClick: () => editor.select([clip.id]) });
     return;
   }
   const wasSelected = selection.value.has(clip.id);
@@ -344,6 +376,8 @@ function onClipDown(e: PointerEvent, clip: Clip) {
 }
 
 function onTrim(e: PointerEvent, clip: Clip, edge: 'start' | 'end') {
+  // By touch, the edges of a clip that isn't selected act like the rest of it: swipe to scroll, tap to select.
+  if (e.pointerType === 'touch' && !selection.value.has(clip.id)) return onClipDown(e, clip);
   if (e.button !== 0 || isLocked(clip)) return;
   editor.select([clip.id]);
   const targets = collectSnapTargets(project.value, editor.time.value, new Set([clip.id]));
@@ -415,8 +449,15 @@ const cuts = computed(() => {
   const out = new Map<Id, { clip: Clip; at: number; band: { start: number; end: number } | null }[]>();
   for (const t of tracks.value) {
     if (t.kind !== 'visual' || t.locked) continue;
-    const list = (clipsByTrack.value.get(t.id) ?? []).filter((c) => clipAfter(project.value, c));
-    out.set(t.id, list.map((clip) => ({ clip, at: clipEnd(clip), band: transitionSpan(project.value, clip) })));
+    // The track's clips are sorted, so the clip a cut leads to is the next one: no search of the whole project.
+    const list = clipsByTrack.value.get(t.id) ?? [];
+    const here: { clip: Clip; at: number; band: { start: number; end: number } | null }[] = [];
+    for (let i = 0; i + 1 < list.length; i++) {
+      const clip = list[i];
+      if (Math.abs(list[i + 1].start - clipEnd(clip)) >= 1) continue;
+      here.push({ clip, at: clipEnd(clip), band: 'transition' in clip && clip.transition ? transitionSpan(project.value, clip) : null });
+    }
+    out.set(t.id, here);
   }
   return out;
 });
@@ -566,12 +607,17 @@ function addTrack(kind: 'visual' | 'audio') {
   editor.apply('Add track', (p) => cmd.addTrack(p, kind).project);
 }
 
-const playheadX = computed(() => timeToPx(editor.time.value, zoom.value));
+/** The playhead moves every frame while playing: it is positioned directly, so the timeline doesn't re-render. */
+const playheadEl = ref<HTMLElement | null>(null);
+watchEffect(() => {
+  const x = headerW.value + timeToPx(editor.time.value, zoom.value);
+  if (playheadEl.value) playheadEl.value.style.transform = `translateX(${x}px)`;
+});
 const totalLaneHeight = computed(() => tracks.value.reduce((s, t) => s + laneHeight(t), 0));
 </script>
 
 <template>
-  <section class="timeline">
+  <section class="timeline" :class="{ narrow }">
     <div class="toolbar">
       <button class="icon-btn" :title="`Split at playhead (${formatKey('s')})`" data-testid="split" @click="editor.splitAtPlayhead()"><Scissors :size="16" /></button>
       <button class="icon-btn" :disabled="!editor.selection.value.length && !editor.selectedGap.value" :title="`Delete (${formatKey('Delete')})`" @click="editor.deleteSelection()"><Trash2 :size="16" /></button>
@@ -582,9 +628,9 @@ const totalLaneHeight = computed(() => tracks.value.reduce((s, t) => s + laneHei
         <Magnet :size="16" />
       </button>
       <div class="spacer" />
-      <button class="icon-btn" title="Zoom out (-)" @click="zoomBy(1 / 1.4)"><ZoomOut :size="16" /></button>
+      <button class="icon-btn zoom-step" title="Zoom out (-)" aria-label="Zoom out" @click="zoomBy(1 / 1.4)"><ZoomOut :size="16" /></button>
       <input v-model.number="zoomSlider" class="zoom" type="range" min="0" max="1" step="0.001" aria-label="Timeline zoom" />
-      <button class="icon-btn" title="Zoom in (+)" @click="zoomBy(1.4)"><ZoomIn :size="16" /></button>
+      <button class="icon-btn zoom-step" title="Zoom in (+)" aria-label="Zoom in" @click="zoomBy(1.4)"><ZoomIn :size="16" /></button>
       <button class="icon-btn" title="Fit timeline" @click="fit"><Maximize2 :size="15" /></button>
     </div>
 
@@ -618,7 +664,7 @@ const totalLaneHeight = computed(() => tracks.value.reduce((s, t) => s + laneHei
               <button class="icon-btn sm" :class="{ on: t.locked }" :title="t.locked ? 'Unlock' : 'Lock'" @click="toggleTrack(t, 'locked')">
                 <Lock v-if="t.locked" :size="13" /><Unlock v-else :size="13" />
               </button>
-              <button v-if="tracks.length > 1" class="icon-btn sm del" title="Delete track" @click="removeTrack(t)"><Trash2 :size="13" /></button>
+              <button v-if="tracks.length > 1 && !t.locked" class="icon-btn sm del" title="Delete track" aria-label="Delete track" @click="removeTrack(t)"><Trash2 :size="13" /></button>
             </div>
           </div>
           <div class="add-tracks">
@@ -688,7 +734,7 @@ const totalLaneHeight = computed(() => tracks.value.reduce((s, t) => s + laneHei
           <div v-if="dropPreview" class="drop-line" :style="{ transform: `translateX(${timeToPx(dropPreview.time, zoom)}px)`, height: totalLaneHeight + 'px' }" />
         </div>
         <!-- playhead line (the draggable head is drawn by the ruler) -->
-        <div class="playhead" :style="{ transform: `translateX(${headerW + playheadX}px)` }" data-testid="playhead" />
+        <div ref="playheadEl" class="playhead" data-testid="playhead" />
       </div>
     </div>
     <TimelineMenu v-if="menu" :x="menu.x" :y="menu.y" :clip="menu.clip && project.clips[menu.clip.id]" :gap="!!editor.selectedGap.value" @close="menu = null" />
@@ -736,6 +782,11 @@ const totalLaneHeight = computed(() => tracks.value.reduce((s, t) => s + laneHei
   overflow: auto;
   min-height: 0;
   overscroll-behavior: contain;
+  /* Fingers scroll it; two of them zoom it (see onTouchStart) rather than zooming the page. */
+  touch-action: pan-x pan-y;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
 }
 .grid {
   position: relative;
@@ -841,26 +892,28 @@ const totalLaneHeight = computed(() => tracks.value.reduce((s, t) => s + laneHei
 .lane.blocked {
   background: rgba(240, 82, 82, 0.12);
 }
-@media (max-width: 820px) {
-  .th {
-    padding: 0 2px;
-  }
-  .tname,
-  .tname-input,
-  .th > svg {
-    display: none;
-  }
-  .add-tracks {
-    flex-direction: column;
-    padding: 2px;
-  }
-  .add-tracks .btn {
-    padding: 0 2px;
-    font-size: 10px;
-  }
-  .zoom {
-    width: 70px;
-  }
+.narrow .th {
+  padding: 0 2px;
+}
+.narrow .tname,
+.narrow .tname-input,
+.narrow .th > svg {
+  display: none;
+}
+.narrow .add-tracks {
+  flex-direction: column;
+  padding: 2px;
+}
+.narrow .add-tracks .btn {
+  padding: 0 2px;
+  font-size: 10px;
+}
+.narrow .zoom {
+  width: 70px;
+}
+/* Pinching zooms a narrow timeline; the slider stays for a finer touch. */
+.narrow .zoom-step {
+  display: none;
 }
 @media (pointer: coarse) {
   .cut {

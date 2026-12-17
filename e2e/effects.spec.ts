@@ -190,7 +190,7 @@ test.describe('transitions', () => {
   test('without touching clips the panel explains what to do', async ({ page }) => {
     await page.getByRole('tab', { name: 'Transitions' }).click();
     await page.getByTestId('transition-dissolve').click();
-    await expect(page.getByRole('status')).toContainText('next to each other');
+    await expect(page.getByTestId('toast')).toContainText('next to each other');
   });
 
   test('video keeps moving through a transition during playback', async ({ page }) => {
@@ -302,7 +302,7 @@ test.describe('filters', () => {
   test('applying with nothing selected explains why', async ({ page }) => {
     await page.keyboard.press('Escape');
     await page.getByTestId('filter-preset-bw').click();
-    await expect(page.getByRole('status')).toContainText('Select a clip');
+    await expect(page.getByTestId('toast')).toContainText('Select a clip');
   });
 });
 

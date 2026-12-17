@@ -11,7 +11,7 @@ import { TEMPLATES, projectFromTemplate, type Template } from '../../core/templa
 import { formatDuration } from '../../core/timeline';
 import { derivedKeys, storageEstimate, type ProjectSummary } from '../../storage/projectRepository';
 import { BACKUP_EXTENSION, createBackup, restoreBackup } from '../../storage/backup';
-import { downloadBlob } from '../../engine/export/exporter';
+import { downloadBlob } from '../../engine/export/download';
 
 const projects = ref<ProjectSummary[]>([]);
 const thumbs = ref<Record<string, string>>({});
@@ -27,11 +27,17 @@ const renameText = ref('');
 const confirmDelete = ref<ProjectSummary | null>(null);
 const menuFor = ref<string | null>(null);
 const usage = ref<{ usage: number; quota: number } | null>(null);
+const sizes = ref<Record<string, number>>({});
 const dragging = ref(false);
 
 async function refresh() {
   try {
     projects.value = await repository.listProjects();
+    // Measured after the list shows, since it walks every stored file.
+    void repository.projectSizes().then(
+      (s) => (sizes.value = s),
+      () => {},
+    );
     for (const p of projects.value) {
       if (thumbs.value[p.id]) continue;
       void repository.getDerived<Blob>(derivedKeys.projectThumb(p.id)).then((b) => {
@@ -46,9 +52,24 @@ async function refresh() {
   }
 }
 
+/** Runs a change to the stored projects, showing what went wrong instead of failing silently. */
+async function attempt(what: string, run: () => Promise<unknown>): Promise<boolean> {
+  try {
+    await run();
+    backupError.value = '';
+    return true;
+  } catch (e) {
+    console.error(e);
+    const err = e as { name?: string; message?: string };
+    const why = err?.name === 'QuotaExceededError' ? 'Browser storage is full. Delete projects you no longer need, or free up disk space.' : err?.message || String(e);
+    backupError.value = `Could not ${what}. ${why}`;
+    return false;
+  }
+}
+
 async function createFromTemplate(t: Template) {
   const p = projectFromTemplate(t, newName.value.trim() || t.name);
-  await repository.saveProject(p);
+  if (!(await attempt('create the project', () => repository.saveProject(p)))) return;
   showNew.value = false;
   navigate({ name: 'editor', projectId: p.id });
 }
@@ -56,7 +77,7 @@ async function createFromTemplate(t: Template) {
 async function create(files?: File[]) {
   const preset = RESOLUTION_PRESETS[newPreset.value];
   const p = createProject(newName.value.trim() || 'Untitled project', { width: preset.width, height: preset.height });
-  await repository.saveProject(p);
+  if (!(await attempt('create the project', () => repository.saveProject(p)))) return;
   if (files?.length) setPendingImport(files);
   showNew.value = false;
   navigate({ name: 'editor', projectId: p.id });
@@ -81,18 +102,14 @@ async function onRestore(e: Event) {
   const file = input.files?.[0];
   input.value = '';
   if (!file) return;
-  try {
-    await restoreBackup(repository, file);
-    backupError.value = '';
-    await refresh();
-  } catch (err) {
-    backupError.value = (err as Error).message || String(err);
-  }
+  // A BackupError explains itself; anything else (storage full, say) gets the general wording.
+  await attempt('restore the backup', () => restoreBackup(repository, file));
+  await refresh();
 }
 
 async function duplicate(p: ProjectSummary) {
   menuFor.value = null;
-  await repository.duplicateProject(p.id);
+  await attempt(`duplicate "${p.name}"`, () => repository.duplicateProject(p.id));
   await refresh();
 }
 
@@ -100,7 +117,7 @@ async function doDelete() {
   const p = confirmDelete.value;
   confirmDelete.value = null;
   if (!p) return;
-  await repository.deleteProject(p.id);
+  if (!(await attempt(`delete "${p.name}"`, () => repository.deleteProject(p.id)))) return;
   if (thumbs.value[p.id]) URL.revokeObjectURL(thumbs.value[p.id]);
   await refresh();
 }
@@ -116,9 +133,10 @@ async function commitRename(p: ProjectSummary) {
   renaming.value = null;
   const name = renameText.value.trim();
   if (!name || name === p.name) return;
-  const full = await repository.getProject(p.id);
-  if (!full) return;
-  await repository.saveProject({ ...full, name, updatedAt: Date.now() });
+  await attempt('rename the project', async () => {
+    const full = await repository.getProject(p.id);
+    if (full) await repository.saveProject({ ...full, name, updatedAt: Date.now() });
+  });
   await refresh();
 }
 
@@ -129,7 +147,12 @@ function ago(ts: number) {
   for (const [u, n] of units) if (Math.abs(s) >= n) return rtf.format(Math.round(s / n), u);
   return 'just now';
 }
-const fmtBytes = (b: number) => (b > 1e9 ? (b / 1e9).toFixed(1) + ' GB' : (b / 1e6).toFixed(0) + ' MB');
+function fmtBytes(b: number): string {
+  if (b >= 1e9) return (b / 1e9).toFixed(1) + ' GB';
+  if (b >= 1e7) return (b / 1e6).toFixed(0) + ' MB';
+  if (b >= 1e6) return (b / 1e6).toFixed(1) + ' MB';
+  return Math.max(1, Math.round(b / 1e3)) + ' KB';
+}
 
 function shapeStyle(pr: { width: number; height: number }) {
   const k = 26 / Math.max(pr.width, pr.height);
@@ -169,11 +192,11 @@ onBeforeUnmount(() => {
     <header class="top">
       <div class="brand"><Clapperboard :size="20" /> <span>Video Editor</span></div>
       <div class="spacer" />
-      <label class="btn">
-        <Upload :size="15" /> Start from files
-        <input type="file" multiple accept="image/*,video/*,audio/*" hidden @change="onPick" />
+      <label class="btn" title="Start a project from files">
+        <Upload :size="15" /> <span class="label">Start from files</span>
+        <input type="file" multiple accept="image/*,video/*,audio/*" class="visually-hidden" aria-label="Start a project from files" @change="onPick" />
       </label>
-      <button class="btn primary" data-testid="new-project" @click="openNew"><Plus :size="15" /> New project</button>
+      <button class="btn primary" data-testid="new-project" aria-label="New project" @click="openNew"><Plus :size="15" /> <span class="label">New project</span></button>
     </header>
 
     <main>
@@ -189,11 +212,11 @@ onBeforeUnmount(() => {
               <button class="btn primary" @click="openNew"><Plus :size="15" /> New project</button>
               <label class="btn">
                 <Upload :size="15" /> Choose files
-                <input type="file" multiple accept="image/*,video/*,audio/*" hidden @change="onPick" />
+                <input type="file" multiple accept="image/*,video/*,audio/*" class="visually-hidden" @change="onPick" />
               </label>
               <label class="btn">
                 <ArchiveRestore :size="15" /> Open backup
-                <input type="file" :accept="BACKUP_EXTENSION" hidden @change="onRestore" />
+                <input type="file" :accept="BACKUP_EXTENSION" class="visually-hidden" @change="onRestore" />
               </label>
             </div>
           </div>
@@ -205,15 +228,25 @@ onBeforeUnmount(() => {
             <span class="muted">{{ projects.length }} project{{ projects.length === 1 ? '' : 's' }}</span>
             <label class="btn restore">
               <ArchiveRestore :size="15" /> Open backup
-              <input type="file" :accept="BACKUP_EXTENSION" hidden data-testid="restore-input" @change="onRestore" />
+              <input type="file" :accept="BACKUP_EXTENSION" class="visually-hidden" data-testid="restore-input" @change="onRestore" />
             </label>
           </div>
           <ul class="grid" data-testid="project-list">
-            <li class="card new" @click="openNew">
+            <li class="card new" tabindex="0" role="button" aria-label="New project" @click="openNew" @keydown.enter.self="openNew" @keydown.space.self.prevent="openNew">
               <div class="thumb"><Plus :size="28" /></div>
               <div class="meta"><b>New project</b></div>
             </li>
-            <li v-for="p in projects" :key="p.id" class="card" data-testid="project-card" @click="navigate({ name: 'editor', projectId: p.id })">
+            <li
+              v-for="p in projects"
+              :key="p.id"
+              class="card"
+              data-testid="project-card"
+              tabindex="0"
+              role="link"
+              :aria-label="`Open ${p.name}`"
+              @click="navigate({ name: 'editor', projectId: p.id })"
+              @keydown.enter.self="navigate({ name: 'editor', projectId: p.id })"
+            >
               <div class="thumb">
                 <img v-if="thumbs[p.id]" :src="thumbs[p.id]" alt="" :style="{ aspectRatio: `${p.width}/${p.height}` }" />
                 <Clapperboard v-else :size="28" class="muted" />
@@ -231,7 +264,13 @@ onBeforeUnmount(() => {
                   @blur="commitRename(p)"
                 />
                 <b v-else :title="p.name" @dblclick.stop="startRename(p)">{{ p.name }}</b>
-                <span class="muted small">{{ p.width }}×{{ p.height }} · edited {{ ago(p.updatedAt) }}</span>
+                <span class="muted small">
+                  {{ p.width }}×{{ p.height }}
+                  <template v-if="sizes[p.id] !== undefined">
+                    · <span data-testid="project-size" title="Space this project takes in this browser, media included">{{ fmtBytes(sizes[p.id]) }}</span>
+                  </template>
+                  · edited {{ ago(p.updatedAt) }}
+                </span>
               </div>
               <button class="icon-btn sm more" aria-label="Project actions" @click.stop="menuFor = menuFor === p.id ? null : p.id">
                 <MoreHorizontal :size="16" />
@@ -397,7 +436,11 @@ h1 {
 }
 .card:hover {
   border-color: var(--line-strong);
-  transform: translateY(-1px);
+}
+@media (hover: hover) {
+  .card:hover {
+    transform: translateY(-1px);
+  }
 }
 .thumb {
   position: relative;
@@ -479,6 +522,48 @@ h1 {
 .menu .danger {
   color: var(--danger);
 }
+/* ---- phones ---- */
+@media (max-width: 640px) {
+  .top {
+    gap: 6px;
+    padding: 10px max(12px, env(safe-area-inset-right, 0px)) 10px max(12px, env(safe-area-inset-left, 0px));
+  }
+  .brand span {
+    font-size: 14px;
+  }
+  /* Icons only: the empty state and the cards below say the same in words. */
+  .top .btn {
+    padding: 0 10px;
+  }
+  .top .btn .label {
+    display: none;
+  }
+  main {
+    padding: 16px max(12px, env(safe-area-inset-right, 0px)) 16px max(12px, env(safe-area-inset-left, 0px));
+  }
+  .empty {
+    min-height: 0;
+    padding-top: 8px;
+  }
+  .drop {
+    width: 100%;
+    padding: 28px 16px;
+  }
+  .row {
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+  .title-row {
+    flex-wrap: wrap;
+  }
+  .grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .presets {
+    grid-template-columns: 1fr;
+  }
+}
 .empty {
   display: grid;
   place-items: center;
@@ -493,7 +578,7 @@ h1 {
   border: 2px dashed var(--line-strong);
   border-radius: 18px;
 }
-.drop svg {
+.drop > svg {
   color: var(--accent);
 }
 .drop p {

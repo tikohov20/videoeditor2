@@ -69,11 +69,22 @@ const GAIN_STEP_MS = 40;
 
 /** Automate a node's gain on `param` over timeline range [from, to], where `from` falls at context time `at`. */
 export function scheduleGain(param: AudioParam, node: AudioNode, from: TimeMs, to: TimeMs, at: number) {
-  param.setValueAtTime(audioGainAt(node, from), at);
+  let prev = audioGainAt(node, from);
+  param.setValueAtTime(prev, at);
   if (!hasGainAutomation(node)) return;
+  // Points only where the gain changes: a 10-minute clip with a fade-in is a few dozen events, not 15,000.
+  let flatUntil: TimeMs | null = null;
   for (let t = from + GAIN_STEP_MS; ; t += GAIN_STEP_MS) {
     const end = Math.min(t, to);
-    param.linearRampToValueAtTime(audioGainAt(node, end), at + (end - from) / 1000);
+    const value = audioGainAt(node, end);
+    if (Math.abs(value - prev) < 1e-4 && end < to) {
+      flatUntil = end;
+      continue;
+    }
+    if (flatUntil != null) param.linearRampToValueAtTime(prev, at + (flatUntil - from) / 1000);
+    flatUntil = null;
+    param.linearRampToValueAtTime(value, at + (end - from) / 1000);
+    prev = value;
     if (end >= to) return;
   }
 }

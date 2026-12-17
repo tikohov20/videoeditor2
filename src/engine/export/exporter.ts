@@ -306,14 +306,4 @@ export async function exportFrame(project: Project, getBlob: (assetId: Id) => Pr
   return new Blob([buffer!], { type: 'image/png' });
 }
 
-export function downloadBlob(blob: Blob, filename: string) {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  a.style.display = 'none';
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 10_000);
-}
+export { downloadBlob } from './download';

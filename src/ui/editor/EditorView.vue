@@ -13,10 +13,32 @@ const error = ref('');
 
 // Provide a stable getter; children only render once the editor exists.
 const holder = { current: null as Editor | null };
+/** Left before the project finished loading: no editor may be made for it. */
+let unmounted = false;
+let releaseLock: (() => void) | null = null;
+
+/**
+ * Two tabs saving the same project would overwrite each other's work. The tab that opens it first holds a
+ * lock for as long as it shows it; another tab is told, so the user can close one of them.
+ */
+function claimProject(ed: Editor, id: string) {
+  if (!('locks' in navigator)) return;
+  void navigator.locks
+    .request(`project:${id}`, { ifAvailable: true }, (lock) => {
+      if (!lock) {
+        ed.toast('This project is also open in another tab. Edit it in one tab only, or the tabs will overwrite each other’s changes.', 'warning');
+        return;
+      }
+      if (unmounted) return;
+      return new Promise<void>((resolve) => (releaseLock = resolve));
+    })
+    .catch(() => {});
+}
 
 async function load() {
   try {
     const project = await repository.getProject(props.projectId);
+    if (unmounted) return;
     if (!project) {
       error.value = 'This project does not exist (it may have been deleted).';
       return;
@@ -24,6 +46,7 @@ async function load() {
     const ed = new Editor(project, repository);
     holder.current = ed;
     editor.value = ed;
+    claimProject(ed, project.id);
     const pending = takePendingImport();
     if (pending.length) {
       const assets = await ed.importFiles(pending);
@@ -83,7 +106,10 @@ onBeforeUnmount(() => {
   window.removeEventListener('pagehide', onHide);
   window.removeEventListener('beforeunload', onBeforeUnload);
   document.removeEventListener('visibilitychange', onHide);
-  void holder.current?.dispose();
+  unmounted = true;
+  const ed = holder.current;
+  // The lock goes once the last save is done, so a tab that opens the project next reads it complete.
+  void (ed ? ed.dispose() : Promise.resolve()).finally(() => releaseLock?.());
 });
 </script>
 

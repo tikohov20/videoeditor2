@@ -47,5 +47,8 @@ export function loadProject(raw: unknown): Project {
     assets: (doc.assets as Project['assets']) ?? {},
     tracks,
     clips,
+    // Optional parts: kept when present, so nothing the user made is lost on reload, duplicate or backup.
+    ...(Array.isArray(doc.markers) ? { markers: doc.markers as Project['markers'] } : {}),
+    ...(doc.transcripts && typeof doc.transcripts === 'object' ? { transcripts: doc.transcripts as Project['transcripts'] } : {}),
   };
 }

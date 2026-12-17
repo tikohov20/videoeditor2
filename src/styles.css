@@ -38,6 +38,18 @@ body,
   height: 100%;
   margin: 0;
 }
+/* The small viewport: on phones, the part not covered by the browser's own bars. */
+@supports (height: 100dvh) {
+  #app {
+    height: 100dvh;
+  }
+}
+html,
+body {
+  /* No pull-to-refresh or bounce while dragging clips on a phone. */
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
+}
 body {
   background: var(--bg-0);
   color: var(--text-0);
@@ -98,13 +110,14 @@ button {
   opacity: 0.45;
   cursor: default;
 }
+/* The deeper blue: white text on it reads at 4.6:1 (the lighter accent only reaches 3.4:1). */
 .btn.primary {
-  background: var(--accent);
-  border-color: var(--accent);
+  background: var(--accent-strong);
+  border-color: var(--accent-strong);
   color: white;
 }
 .btn.primary:hover:not(:disabled) {
-  background: var(--accent-strong);
+  background: #2f63cf;
 }
 .btn.danger {
   color: var(--danger);
@@ -142,6 +155,28 @@ button {
 .icon-btn.sm {
   width: 24px;
   height: 24px;
+}
+/* Fingers need bigger targets than a mouse, and Safari zooms into any field with text under 16px. */
+@media (pointer: coarse) {
+  .btn {
+    height: 36px;
+  }
+  .icon-btn {
+    width: 36px;
+    height: 36px;
+  }
+  .icon-btn.sm {
+    width: 30px;
+    height: 30px;
+  }
+  .input {
+    height: 36px;
+  }
+  input,
+  select,
+  textarea {
+    font-size: 16px;
+  }
 }
 
 /* ---- inputs ---- */
@@ -200,6 +235,26 @@ input[type='range'] {
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--text-2);
+}
+/* Out of sight but still reachable by keyboard and screen readers (e.g. a file input inside a label). */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+label.btn {
+  position: relative;
+  cursor: pointer;
+}
+label.btn:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 .empty-state {
   display: grid;

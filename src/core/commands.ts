@@ -158,6 +158,8 @@ export function updateTrack(project: Project, trackId: Id, patch: Partial<Omit<T
 /** Remove a track and its clips. The last remaining track cannot be removed. */
 export function removeTrack(project: Project, trackId: Id): Project {
   if (project.tracks.length <= 1 || trackIndex(project, trackId) < 0) return project;
+  // A locked track keeps its clips, and so itself.
+  if (project.tracks.find((t) => t.id === trackId)?.locked) return project;
   const clips: Record<Id, Clip> = {};
   for (const id in project.clips) if (project.clips[id].trackId !== trackId) clips[id] = project.clips[id];
   return { ...project, tracks: project.tracks.filter((t) => t.id !== trackId), clips };
@@ -278,14 +280,22 @@ export function moveClipsNearest(project: Project, ids: readonly Id[], delta: Ti
   const exclude = new Set(clips.map((c) => c.id));
   const minDelta = -Math.min(...clips.map((c) => c.start));
   const desired = Math.max(delta, minDelta);
+  // Runs on every pointer move of a drag: each track's other clips are gathered once, and the candidates are
+  // tried nearest first, so the search stops at the first that fits.
+  const others = new Map<Id, Clip[]>();
+  for (const c of clips) if (!others.has(c.trackId)) others.set(c.trackId, clipsOnTrack(project, c.trackId).filter((o) => !exclude.has(o.id)));
   const candidates = [desired, 0];
   for (const c of clips) {
-    for (const o of clipsOnTrack(project, c.trackId)) {
-      if (!exclude.has(o.id)) candidates.push(o.start - clipEnd(c), clipEnd(o) - c.start);
-    }
+    for (const o of others.get(c.trackId)!) candidates.push(o.start - clipEnd(c), clipEnd(o) - c.start);
   }
-  const fits = (d: TimeMs) => d >= minDelta && clips.every((c) => !overlaps(project, c.trackId, c.start + d, c.duration, exclude));
-  const best = candidates.filter(fits).sort((a, b) => Math.abs(a - desired) - Math.abs(b - desired))[0] ?? 0;
+  const free = (c: Clip, d: TimeMs) => {
+    const start = c.start + d;
+    const end = start + c.duration;
+    return others.get(c.trackId)!.every((o) => !(start < clipEnd(o) - 0.001 && end > o.start + 0.001));
+  };
+  const fits = (d: TimeMs) => d >= minDelta && clips.every((c) => free(c, d));
+  candidates.sort((a, b) => Math.abs(a - desired) - Math.abs(b - desired));
+  const best = candidates.find(fits) ?? 0;
   return moveClipsBy(project, ids, best);
 }
 
@@ -403,7 +413,7 @@ export function trimEnd(project: Project, clipId: Id, newEnd: TimeMs): Project {
 /** Split a clip at absolute `time`. Returns the new right-hand clip id (or null if not splittable there). */
 export function splitClip(project: Project, clipId: Id, time: TimeMs): { project: Project; newId: Id | null } {
   const clip = project.clips[clipId];
-  if (!clip) return { project, newId: null };
+  if (!clip || isClipLocked(project, clip)) return { project, newId: null };
   const local = round(time - clip.start);
   if (local < MIN_CLIP_DURATION || clip.duration - local < MIN_CLIP_DURATION) return { project, newId: null };
   const [kl, kr] = splitKeyframes(clip.keyframes, local);

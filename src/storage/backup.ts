@@ -73,12 +73,19 @@ export async function restoreBackup(repo: ProjectRepository, file: Blob): Promis
     clips: Object.fromEntries(Object.values(source.clips).map((c) => [c.id, c.type === 'media' ? { ...c, assetId: ids.get(c.assetId) ?? c.assetId, matte: c.matte && ids.get(c.matte) } : c])),
     transcripts: source.transcripts && Object.fromEntries(Object.entries(source.transcripts).map(([id, t]) => [ids.get(id) ?? id, t])),
   };
-  await repo.saveProject(project);
-  let at = headerStart + headerLength;
-  for (const m of header.media) {
-    const id = ids.get(m.id);
-    if (id) await repo.putMedia(project.id, id, file.slice(at, at + m.size, m.type));
-    at += m.size;
+  // The media first and the project last, so the project only shows up once it is complete. If anything fails
+  // (storage full, say), what was written so far is removed again.
+  try {
+    let at = headerStart + headerLength;
+    for (const m of header.media) {
+      const id = ids.get(m.id);
+      if (id) await repo.putMedia(project.id, id, file.slice(at, at + m.size, m.type));
+      at += m.size;
+    }
+    await repo.saveProject(project);
+  } catch (e) {
+    await repo.deleteProject(project.id).catch(() => {});
+    throw e;
   }
   return project;
 }
