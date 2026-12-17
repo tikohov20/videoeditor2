@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref } from 'vue';
+import { onBeforeUnmount, ref, watch } from 'vue';
 import type { Editor } from '../../editor/Editor';
 import { provideEditor } from './context';
 import TopBar from './TopBar.vue';
@@ -35,6 +35,14 @@ const drawer = ref<'media' | 'inspector' | null>(null);
 function toggleDrawer(name: 'media' | 'inspector') {
   drawer.value = drawer.value === name ? null : name;
 }
+// The Add drawer covers the editor: once something from it lands on the timeline (a clip, text, a transition,
+// a filter), close it to show the result. Importing files into the library leaves it open to pick from.
+watch(
+  () => editor.project.value.clips,
+  (now, before) => {
+    if (compact.value && drawer.value === 'media' && now !== before) drawer.value = null;
+  },
+);
 
 function safeGet(k: string) {
   try {

@@ -32,7 +32,7 @@ import { DEFAULT_ZOOM, clamp, clampZoom, frameDuration, gapAt, snapToFrame } fro
 import { ProjectRepository, derivedKeys } from '../storage/projectRepository';
 import { MediaManager } from '../engine/media/mediaManager';
 import { AudioPreview } from '../engine/audio/audioPreview';
-import { ImportError, PEAKS_PER_SECOND, probeFile, type Filmstrip } from '../engine/media/importer';
+import { ImportError, PEAKS_PER_SECOND, probeFile, remakeThumbnail, type Filmstrip } from '../engine/media/importer';
 import { describeError } from '../engine/media/codecs';
 import { Capture, CaptureError, openCaptureStream, type CaptureKind } from '../engine/media/capture';
 import { MediaJobs } from '../engine/media/mediaJobs';
@@ -727,13 +727,31 @@ export class Editor {
         if (peaks) patch.peaks = peaks;
         this.setPreview(a.id, patch);
         const missing = (a.kind === 'video' && !strip) || ((a.kind === 'audio' || a.hasAudio) && !peaks);
-        if (missing || (needsProxy(a) && !proxy)) {
+        const noThumb = !thumb && a.kind !== 'audio';
+        if (missing || noThumb || (needsProxy(a) && !proxy)) {
           const blob = await this.media.getBlob(a.id);
+          if (blob && noThumb) void this.remakeThumbnail(a, blob);
           if (blob && missing) void this.generateTimelinePreviews(a, blob);
-          if (blob && !proxy) void this.generateProxy(a, blob);
+          if (blob && needsProxy(a) && !proxy) void this.generateProxy(a, blob);
         }
       }),
     );
+    // A restored backup has no poster frame for the projects list yet: make one without waiting for an edit.
+    const p = this.project.value;
+    if (!this.disposed && !(await this.repo.getDerived(derivedKeys.projectThumb(p.id)).catch(() => null))) void this.saveProjectThumbnail();
+  }
+
+  /** Thumbnails are a cache that backups leave out: make a missing one again from the stored file. */
+  private async remakeThumbnail(asset: Asset, blob: Blob) {
+    const pid = this.project.value.id;
+    try {
+      const thumb = await remakeThumbnail(blob, asset);
+      if (!thumb || this.disposed) return;
+      this.setPreview(asset.id, { thumbUrl: URL.createObjectURL(thumb) });
+      await this.repo.putDerived(pid, derivedKeys.assetThumb(asset.id), thumb);
+    } catch (e) {
+      console.warn('[Editor] thumbnail could not be made again', e);
+    }
   }
 
   /** Remove an asset from the bin (and its clips). */

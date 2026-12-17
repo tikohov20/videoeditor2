@@ -50,28 +50,38 @@ export function zoomToFit(duration: TimeMs, widthPx: number): number {
 // Ruler
 // ---------------------------------------------------------------------------
 
-const TICK_STEPS_MS = [
-  10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10_000, 15_000, 30_000, 60_000, 120_000, 300_000, 600_000,
-];
+const SECOND_STEPS_MS = [1000, 2000, 5000, 10_000, 15_000, 30_000, 60_000, 120_000, 300_000, 600_000];
+
+/** How far apart minor ticks must be, at the least. */
+const MIN_TICK_PX = 10;
+
+const isMultiple = (a: number, b: number) => Math.abs(a / b - Math.round(a / b)) < 1e-6;
 
 /**
- * Pick ruler spacing so labelled ticks are at least `minLabelPx` apart.
- * Returns `major` (labelled) and `minor` step in ms.
+ * Pick ruler spacing so labelled ticks are at least `minLabelPx` apart. Returns `major` (labelled) and `minor`
+ * step in ms. Below a second the steps are whole frames that divide a second evenly, so every tick is a place
+ * the playhead can stop on; zoomed in far enough, every frame gets one.
  */
-export function rulerSteps(pxPerSec: number, minLabelPx = 80): { major: TimeMs; minor: TimeMs } {
-  const major = TICK_STEPS_MS.find((s) => timeToPx(s, pxPerSec) >= minLabelPx) ?? TICK_STEPS_MS[TICK_STEPS_MS.length - 1];
-  const minorCandidates = TICK_STEPS_MS.filter((s) => s < major && major % s === 0);
-  const minor = minorCandidates.reverse().find((s) => timeToPx(s, pxPerSec) >= 8 && major / s <= 10) ?? major;
+export function rulerSteps(pxPerSec: number, fps: number, minLabelPx = 80): { major: TimeMs; minor: TimeMs } {
+  const perSecond = Math.max(1, Math.round(fps));
+  const frameSteps: TimeMs[] = [];
+  for (let n = 1; n < perSecond; n++) if (perSecond % n === 0) frameSteps.push((n * 1000) / fps);
+  const steps = [...frameSteps, ...SECOND_STEPS_MS];
+  const major = steps.find((s) => timeToPx(s, pxPerSec) >= minLabelPx) ?? steps[steps.length - 1];
+  const minor = steps.find((s) => s <= major && isMultiple(major, s) && timeToPx(s, pxPerSec) >= MIN_TICK_PX && major / s <= 10.001) ?? major;
   return { major, minor };
 }
 
-export function formatRulerLabel(time: TimeMs, step: TimeMs): string {
-  const sec = time / 1000;
-  const m = Math.floor(sec / 60);
-  const s = sec - m * 60;
-  const decimals = step < 100 ? 2 : step < 1000 ? 1 : 0;
-  const sStr = decimals ? s.toFixed(decimals) : String(Math.round(s));
-  return m > 0 ? `${m}:${sStr.padStart(decimals ? 3 + decimals : 2, '0')}` : `${sStr}s`;
+/** "5s", "1:05", and between whole seconds the frame within it: "1s 15f". */
+export function formatRulerLabel(time: TimeMs, fps: number): string {
+  const totalFrames = Math.round((time / 1000) * fps);
+  const perSecond = Math.max(1, Math.round(fps));
+  const secs = Math.floor(totalFrames / perSecond);
+  const frame = totalFrames - secs * perSecond;
+  const m = Math.floor(secs / 60);
+  const s = secs - m * 60;
+  const label = m > 0 ? `${m}:${String(s).padStart(2, '0')}` : `${s}s`;
+  return frame ? `${label} ${frame}f` : label;
 }
 
 // ---------------------------------------------------------------------------

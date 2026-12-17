@@ -20,7 +20,7 @@ watch(
 
 <template>
   <Transition name="toast">
-    <div v-if="visible" :key="visible.id" class="toast" data-testid="toast" :class="visible.kind" :role="visible.kind === 'error' ? 'alert' : 'status'" @click="visible = null">
+    <div v-if="visible" :key="visible.id" class="toast selectable" data-testid="toast" :class="visible.kind" :role="visible.kind === 'error' ? 'alert' : 'status'" @click="visible = null">
       {{ visible.text }}
     </div>
   </Transition>

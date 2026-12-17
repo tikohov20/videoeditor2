@@ -127,6 +127,7 @@ function onTouchStart(e: TouchEvent) {
   pinch = { dist: Math.max(1, touchDist(e.touches)), zoom: zoom.value, anchor: Math.max(0, mid - rect.left - headerW.value) };
 }
 function onTouchMove(e: TouchEvent) {
+  if (boxByTouch && e.cancelable) e.preventDefault();
   if (!pinch || e.touches.length !== 2) return;
   if (e.cancelable) e.preventDefault();
   setZoomAround((pinch.zoom * touchDist(e.touches)) / pinch.dist, pinch.anchor);
@@ -403,38 +404,87 @@ function laneY(clientY: number) {
   return clientY - rect.top - RULER_H + scroller.value!.scrollTop;
 }
 
+/** Draws the selection box from where the press began to `ev`, and selects the clips it touches. */
+function boxSelect(ev: PointerEvent, startTime: number, startY: number, before: Id[]) {
+  const a = Math.min(startTime, xToTime(ev.clientX));
+  const b = Math.max(startTime, xToTime(ev.clientX));
+  const top = Math.min(startY, laneY(ev.clientY));
+  const bottom = Math.max(startY, laneY(ev.clientY));
+  marquee.value = { x: timeToPx(a, zoom.value), y: top, w: timeToPx(b - a, zoom.value), h: bottom - top };
+  const hit: Id[] = [];
+  let y = 0;
+  for (const t of tracks.value) {
+    const h = laneHeight(t);
+    if (y < bottom && y + h > top) for (const c of clipsByTrack.value.get(t.id) ?? []) if (c.start < b && clipEnd(c) > a) hit.push(c.id);
+    y += h;
+  }
+  editor.select([...new Set([...before, ...hit])]);
+}
+
+/** A click on empty space moves the playhead there and selects the gap (like most editors). */
+function clickLane(clientY: number, time: number, additive: boolean) {
+  if (!additive) {
+    editor.select([]);
+    const t = trackAtY(clientY);
+    if (t) editor.selectGap(t.id, time);
+  }
+  editor.seek(snapToFrame(time, project.value.settings.fps), true);
+}
+
 /** A click on empty space seeks and selects a gap; a drag selects the clips the box touches. */
 function onLaneDown(e: PointerEvent) {
   if (e.button !== 0) return;
+  if (e.pointerType === 'touch') return onLaneTouch(e);
   const additive = e.shiftKey || e.metaKey || e.ctrlKey;
   const before = additive ? [...editor.selection.value] : [];
   const startTime = xToTime(e.clientX);
   const startY = laneY(e.clientY);
   pointerDrag(e, scroller.value!, {
     threshold: 4,
+    onMove: (ev) => boxSelect(ev, startTime, startY, before),
+    onClick: () => clickLane(e.clientY, startTime, additive),
+    onFinish() {
+      marquee.value = null;
+    },
+  });
+}
+
+/** True from a held touch on empty space until the finger lifts: the timeline doesn't scroll meanwhile. */
+let boxByTouch = false;
+/** A finger is down on empty space (so the browser's own long-press menu is ignored). */
+let laneTouch = false;
+
+/**
+ * By touch, a swipe on empty space scrolls and a tap moves the playhead. Holding still first marks the spot:
+ * dragging from there draws the selection box, and letting go without moving opens the menu.
+ */
+function onLaneTouch(e: PointerEvent) {
+  const startTime = xToTime(e.clientX);
+  const startY = laneY(e.clientY);
+  let held = false;
+  laneTouch = true;
+  const timer = setTimeout(() => {
+    held = boxByTouch = true;
+    navigator.vibrate?.(10);
+  }, LONG_PRESS_MS);
+  const end = (ev: PointerEvent) => {
+    if (ev.pointerId !== e.pointerId) return;
+    clearTimeout(timer);
+    boxByTouch = laneTouch = false;
+    window.removeEventListener('pointerup', end, true);
+    window.removeEventListener('pointercancel', end, true);
+  };
+  window.addEventListener('pointerup', end, true);
+  window.addEventListener('pointercancel', end, true);
+  pointerDrag(e, scroller.value!, {
+    threshold: 10,
     onMove(ev) {
-      const a = Math.min(startTime, xToTime(ev.clientX));
-      const b = Math.max(startTime, xToTime(ev.clientX));
-      const top = Math.min(startY, laneY(ev.clientY));
-      const bottom = Math.max(startY, laneY(ev.clientY));
-      marquee.value = { x: timeToPx(a, zoom.value), y: top, w: timeToPx(b - a, zoom.value), h: bottom - top };
-      const hit: Id[] = [];
-      let y = 0;
-      for (const t of tracks.value) {
-        const h = laneHeight(t);
-        if (y < bottom && y + h > top) for (const c of clipsByTrack.value.get(t.id) ?? []) if (c.start < b && clipEnd(c) > a) hit.push(c.id);
-        y += h;
-      }
-      editor.select([...new Set([...before, ...hit])]);
+      if (held) boxSelect(ev, startTime, startY, []);
+      else clearTimeout(timer);
     },
     onClick() {
-      if (!additive) {
-        editor.select([]);
-        const t = trackAtY(e.clientY);
-        if (t) editor.selectGap(t.id, startTime);
-      }
-      // Clicking empty space also moves the playhead (like most editors).
-      editor.seek(snapToFrame(startTime, project.value.settings.fps), true);
+      clickLane(e.clientY, startTime, false);
+      if (held) menu.value = { x: e.clientX, y: e.clientY };
     },
     onFinish() {
       marquee.value = null;
@@ -489,6 +539,8 @@ function onClipMenu(e: MouseEvent, clip: Clip) {
   menu.value = { x: e.clientX, y: e.clientY, clip };
 }
 function onLaneMenu(e: MouseEvent) {
+  // By touch, holding on empty space is handled in onLaneTouch.
+  if (laneTouch) return;
   editor.select([]);
   const t = trackAtY(e.clientY);
   if (t) editor.selectGap(t.id, xToTime(e.clientX));
@@ -610,7 +662,9 @@ function addTrack(kind: 'visual' | 'audio') {
 /** The playhead moves every frame while playing: it is positioned directly, so the timeline doesn't re-render. */
 const playheadEl = ref<HTMLElement | null>(null);
 watchEffect(() => {
-  const x = headerW.value + timeToPx(editor.time.value, zoom.value);
+  // On a whole device pixel, the same one the ruler draws its line and ticks on.
+  const dpr = window.devicePixelRatio || 1;
+  const x = Math.round((headerW.value + timeToPx(editor.time.value, zoom.value) - scrollLeft.value) * dpr) / dpr + scrollLeft.value;
   if (playheadEl.value) playheadEl.value.style.transform = `translateX(${x}px)`;
 });
 const totalLaneHeight = computed(() => tracks.value.reduce((s, t) => s + laneHeight(t), 0));

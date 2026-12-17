@@ -21,7 +21,7 @@ test.describe('projects', () => {
 
     const copy = page.getByTestId('project-card').filter({ hasText: 'Beta (copy)' });
     await copy.getByRole('button', { name: 'Project actions' }).click();
-    await page.getByRole('button', { name: 'Delete' }).click();
+    await page.getByRole('button', { name: 'Delete', exact: true }).click();
     await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();
     await expect(page.getByTestId('project-card')).toHaveCount(1);
   });

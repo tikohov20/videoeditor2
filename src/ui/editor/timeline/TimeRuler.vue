@@ -32,19 +32,25 @@ function draw() {
   ctx.fillStyle = '#262a33';
   ctx.fillRect(0, h - 1, w, 1);
 
-  const { major, minor } = rulerSteps(props.zoom);
-  const t0 = pxToTime(props.scrollLeft, props.zoom);
-  const t1 = pxToTime(props.scrollLeft + w, props.zoom);
+  // Lines start at their time's pixel and are one pixel wide, like clip edges and the playhead line below.
+  const snap = (x: number) => Math.round(x * dpr) / dpr;
+  const fps = editor.project.value.settings.fps;
+  const { major, minor } = rulerSteps(props.zoom, fps);
+  const every = Math.round(major / minor);
+  const first = Math.floor(pxToTime(props.scrollLeft, props.zoom) / minor);
+  const last = Math.ceil(pxToTime(props.scrollLeft + w, props.zoom) / minor);
   ctx.font = '10px ui-monospace, Menlo, monospace';
   ctx.textBaseline = 'top';
-  for (let t = Math.floor(t0 / minor) * minor; t <= t1; t += minor) {
-    const x = Math.round(timeToPx(t, props.zoom) - props.scrollLeft) + 0.5;
-    const isMajor = Math.abs(t / major - Math.round(t / major)) < 1e-6;
+  for (let i = first; i <= last; i++) {
+    // Counted in whole steps rather than summed, so the ticks don't drift off the frames.
+    const t = i * minor;
+    const x = snap(timeToPx(t, props.zoom) - props.scrollLeft);
+    const isMajor = i % every === 0;
     ctx.fillStyle = isMajor ? '#5d6373' : '#353a46';
     ctx.fillRect(x, isMajor ? h - 12 : h - 6, 1, isMajor ? 11 : 5);
     if (isMajor) {
       ctx.fillStyle = '#9097a8';
-      ctx.fillText(formatRulerLabel(t, major), x + 4, 5);
+      ctx.fillText(formatRulerLabel(t, fps), x + 4, 5);
     }
   }
   // markers
@@ -62,7 +68,8 @@ function draw() {
     ctx.fill();
   }
   // playhead head
-  const px = timeToPx(editor.time.value, props.zoom) - props.scrollLeft;
+  const line = snap(timeToPx(editor.time.value, props.zoom) - props.scrollLeft);
+  const px = line + 0.5;
   if (px > -10 && px < w + 10) {
     ctx.fillStyle = '#ff5a5a';
     ctx.beginPath();
@@ -73,14 +80,14 @@ function draw() {
     ctx.lineTo(px - 6, h - 10);
     ctx.closePath();
     ctx.fill();
-    ctx.fillRect(px - 0.5, 0, 1, h);
+    ctx.fillRect(line, 0, 1, h);
   }
 }
 
 function invalidate() {
   if (!raf) raf = requestAnimationFrame(draw);
 }
-watch(() => [props.zoom, props.scrollLeft, props.width, props.height, editor.time.value, editor.project.value.markers], invalidate);
+watch(() => [props.zoom, props.scrollLeft, props.width, props.height, editor.time.value, editor.project.value.markers, editor.project.value.settings.fps], invalidate);
 onMounted(invalidate);
 
 /** The marker within grabbing distance of a pointer position. */

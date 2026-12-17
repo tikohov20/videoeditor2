@@ -26,7 +26,16 @@ export function openDatabase(name = DB_NAME, factory: IDBFactory = indexedDB): P
         db.createObjectStore('derived', { keyPath: 'key' }).createIndex('projectId', 'projectId');
       }
     };
-    req.onsuccess = () => resolve(req.result);
+    req.onsuccess = () => {
+      const db = req.result;
+      // Another tab is deleting everything (or upgrading the database): let go, and start again from what's left.
+      // The connection stays closed until then, so nothing here writes the old data back.
+      db.onversionchange = () => {
+        db.close();
+        if (typeof location !== 'undefined') location.reload();
+      };
+      resolve(db);
+    };
     req.onerror = () => reject(req.error);
     req.onblocked = () => reject(new Error('Database upgrade blocked by another open tab'));
   });

@@ -80,9 +80,11 @@ export class ProjectRepository {
     return this.dbPromise;
   }
 
-  close(): void {
-    void this.dbPromise?.then((db) => db.close());
+  /** Close the connection; it opens again on next use. */
+  async close(): Promise<void> {
+    const pending = this.dbPromise;
     this.dbPromise = null;
+    await pending?.then((db) => db.close()).catch(() => {});
   }
 
   // ---- projects -----------------------------------------------------------

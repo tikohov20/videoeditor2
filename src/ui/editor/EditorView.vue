@@ -114,7 +114,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div v-if="error" class="err">
+  <div v-if="error" class="err selectable">
     <p>{{ error }}</p>
     <button class="btn" @click="navigate({ name: 'home' })">Back to projects</button>
   </div>

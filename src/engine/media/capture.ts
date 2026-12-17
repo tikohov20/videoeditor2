@@ -23,6 +23,13 @@ const RAW_AUDIO = { echoCancellation: false, noiseSuppression: false, autoGainCo
 
 export class CaptureError extends Error {}
 
+/**
+ * Safari (and every browser on iPhone, all built on WebKit). Its own AAC encoder fails on live sound with
+ * "internal audio encoder (Cocoa) failed", so recordings there use the bundled one, which mediabunny prefers once
+ * it is loaded.
+ */
+const webKit = typeof navigator !== 'undefined' && /^Apple/.test(navigator.vendor ?? '');
+
 /** Ask for the stream. Throws CaptureError with a plain reason when the browser or the user says no. */
 export async function openCaptureStream(kind: CaptureKind): Promise<MediaStream> {
   try {
@@ -64,6 +71,7 @@ export class Capture {
     const audioConfig = { numberOfChannels: audio?.getSettings().channelCount ?? 1, sampleRate: audio?.getSettings().sampleRate ?? 48000 };
     let audioCodec: 'aac' | 'opus' | null = null;
     if (audio) {
+      if (webKit && videoCodec !== 'vp9') await loadEncoder('aac');
       if (videoCodec !== 'vp9' && ((await canEncodeAudio('aac', audioConfig)) || ((await loadEncoder('aac')) && (await canEncodeAudio('aac', audioConfig))))) audioCodec = 'aac';
       else if (await canEncodeAudio('opus', audioConfig)) audioCodec = 'opus';
     }

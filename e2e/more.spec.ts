@@ -657,7 +657,7 @@ test.describe('captions', () => {
 test.describe('backups', () => {
   test('a project survives a round trip through a file, media included', async ({ page }) => {
     test.setTimeout(120_000);
-    await importFiles(page, ['image.jpg', 'tone.wav']);
+    await importFiles(page, ['image.jpg', 'video.mp4', 'tone.wav']);
     await addAsset(page, 'image.jpg');
     await waitSaved(page);
     await page.getByRole('button', { name: 'Projects' }).click();
@@ -677,14 +677,23 @@ test.describe('backups', () => {
     // Delete the original, to prove the copy owns its media.
     const original = page.getByTestId('project-card').nth(1);
     await original.getByRole('button', { name: 'Project actions' }).click();
-    await page.getByRole('button', { name: 'Delete' }).click();
+    await page.getByRole('button', { name: 'Delete', exact: true }).click();
     await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();
     await expect(page.getByTestId('project-card')).toHaveCount(1);
 
     await page.getByTestId('project-card').first().click();
     await expect(clips(page)).toHaveCount(1);
-    await expect(page.getByTestId('asset')).toHaveCount(2);
+    await expect(page.getByTestId('asset')).toHaveCount(3);
     await expect.poll(() => coverage(page), { timeout: 15_000 }).toBeGreaterThan(0.05);
+
+    // Backups leave the thumbnails out: they're made again from the media, and the projects list gets its picture.
+    for (const name of ['image.jpg', 'video.mp4']) {
+      const img = page.getByTestId('asset').filter({ hasText: name }).locator('img');
+      await expect(img).toBeVisible({ timeout: 15_000 });
+      await expect.poll(() => img.evaluate((el) => (el as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+    }
+    await page.getByRole('button', { name: 'Back to projects' }).click();
+    await expect(page.getByTestId('project-card').first().locator('.thumb img')).toBeVisible();
   });
 
   test('a file that is not a backup is refused with a message', async ({ page }) => {

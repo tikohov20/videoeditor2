@@ -189,7 +189,7 @@ const sizeMB = computed(() => (result.value ? (result.value.size / 1e6).toFixed(
       </div>
       <p v-if="state === 'done' && savedToFile" class="ok"><CheckCircle2 :size="16" /> Your video was saved to the file you chose.</p>
       <p v-else-if="state === 'done'" class="ok"><CheckCircle2 :size="16" /> Downloaded as <b>{{ fileName }}</b>.</p>
-      <p v-if="error" class="err">Export failed: {{ error }}</p>
+      <p v-if="error" class="err selectable">Export failed: {{ error }}</p>
     </template>
 
     <template #footer>

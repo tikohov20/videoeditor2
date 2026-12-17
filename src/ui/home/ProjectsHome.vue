@@ -12,6 +12,8 @@ import { formatDuration } from '../../core/timeline';
 import { derivedKeys, storageEstimate, type ProjectSummary } from '../../storage/projectRepository';
 import { BACKUP_EXTENSION, createBackup, restoreBackup } from '../../storage/backup';
 import { downloadBlob } from '../../engine/export/download';
+import { deleteAllData } from '../../storage/wipe';
+import { isExporting } from '../exportJob';
 
 const projects = ref<ProjectSummary[]>([]);
 const thumbs = ref<Record<string, string>>({});
@@ -28,6 +30,44 @@ const confirmDelete = ref<ProjectSummary | null>(null);
 const menuFor = ref<string | null>(null);
 const usage = ref<{ usage: number; quota: number } | null>(null);
 const sizes = ref<Record<string, number>>({});
+/**
+ * The total under the list. The browser's own estimate can't be trusted alone: Safari's leaves the media files
+ * out (a few KB for projects of many MB), so it never shows less than the projects measured add up to. The
+ * estimate still counts what isn't in a project, like downloaded AI models.
+ */
+const totalUsed = computed(() => {
+  const measured = Object.values(sizes.value).reduce((a, b) => a + b, 0);
+  const estimated = usage.value?.usage ?? 0;
+  return usage.value || measured ? Math.max(measured, estimated) : null;
+});
+
+/** "Delete everything": typing the word arms the button, so a stray tap can't wipe every project. */
+const confirmWipe = ref(false);
+const wipeText = ref('');
+const wiping = ref(false);
+const wipeArmed = computed(() => wipeText.value.trim().toLowerCase() === 'delete' && !wiping.value);
+function askWipe() {
+  wipeText.value = '';
+  confirmWipe.value = true;
+}
+async function wipeEverything() {
+  if (!wipeArmed.value) return;
+  if (isExporting()) {
+    confirmWipe.value = false;
+    error.value = 'An export is still running. Let it finish, or cancel it, before deleting everything.';
+    return;
+  }
+  wiping.value = true;
+  try {
+    await deleteAllData(() => repository.close());
+    // Start afresh: every list, picture and setting on screen came from what was just deleted.
+    location.reload();
+  } catch (e) {
+    wiping.value = false;
+    confirmWipe.value = false;
+    error.value = 'Could not delete everything: ' + ((e as Error)?.message || String(e));
+  }
+}
 const dragging = ref(false);
 
 async function refresh() {
@@ -200,8 +240,8 @@ onBeforeUnmount(() => {
     </header>
 
     <main>
-      <p v-if="backupError" class="error" role="alert">{{ backupError }}</p>
-      <p v-if="error" class="error">{{ error }}</p>
+      <p v-if="backupError" class="error selectable" role="alert">{{ backupError }}</p>
+      <p v-if="error" class="error selectable">{{ error }}</p>
       <template v-else-if="!loading">
         <div v-if="!hasProjects" class="empty">
           <div class="drop">
@@ -286,7 +326,10 @@ onBeforeUnmount(() => {
         </template>
       </template>
     </main>
-    <footer v-if="usage" class="muted small">Stored locally in this browser · {{ fmtBytes(usage.usage) }} used</footer>
+    <footer class="muted small">
+      <span v-if="totalUsed != null" data-testid="storage-total">Stored locally in this browser · {{ fmtBytes(totalUsed) }} used</span>
+      <button class="btn ghost danger wipe" data-testid="wipe-all" @click="askWipe"><Trash2 :size="13" /> Delete everything…</button>
+    </footer>
 
     <Modal v-if="showNew" title="New project" @close="showNew = false">
       <form class="new-form" @submit.prevent="create()">
@@ -320,6 +363,23 @@ onBeforeUnmount(() => {
       <template #footer>
         <button class="btn" @click="showNew = false">Cancel</button>
         <button class="btn primary" data-testid="create-project" @click="create()">Create</button>
+      </template>
+    </Modal>
+
+    <Modal v-if="confirmWipe" title="Delete everything?" @close="confirmWipe = false">
+      <p>
+        Every project<template v-if="projects.length"> ({{ projects.length }})</template>, all imported media, cached previews, downloaded AI models and
+        settings will be permanently removed from this browser. Backup files you saved stay where they are.
+      </p>
+      <label class="wipe-confirm">
+        Type <b>delete</b> to confirm
+        <input v-model="wipeText" class="input" data-testid="wipe-confirm" autocomplete="off" v-focus @keydown.enter="wipeEverything" />
+      </label>
+      <template #footer>
+        <button class="btn" @click="confirmWipe = false">Cancel</button>
+        <button class="btn primary" style="background: var(--danger); border-color: var(--danger)" :disabled="!wipeArmed" data-testid="wipe-go" @click="wipeEverything">
+          {{ wiping ? 'Deleting…' : 'Delete everything' }}
+        </button>
       </template>
     </Modal>
 
@@ -589,8 +649,23 @@ h1 {
   gap: 10px;
 }
 footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px 12px;
   text-align: center;
   padding: 12px;
+}
+.wipe {
+  height: 26px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+.wipe-confirm {
+  display: grid;
+  gap: 6px;
+  margin-top: 12px;
 }
 .error {
   color: var(--danger);

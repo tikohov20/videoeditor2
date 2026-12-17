@@ -21,7 +21,8 @@ Built with Vue 3 + TypeScript, WebCodecs (via [mediabunny](https://mediabunny.de
 - **Workflow** — templates, ripple mode, moving selections across tracks, crop handles on the preview,
   exports that keep running while you edit, and a layout for phones and tablets: either way up, with the
   inspector opening under the preview, finger-sized controls, swipe to scroll and pinch to zoom the timeline
-  (swiping over a clip scrolls; tap it first to drag it).
+  (swiping over a clip scrolls; tap it first to drag it; hold on empty space, then drag, to select several).
+  The projects page shows how much space each project takes, and can delete everything the app stored.
 - **Formats** — ProRes and Dolby Digital sound through optional decoders, clear messages when a file or its sound
   can't be played and why, and screen and camera recording.
 - **Output** — video (copied without re-encoding when possible), transparent WebM, audio as M4A, MP3, FLAC or WAV,

@@ -56,6 +56,22 @@ body {
   font: 13px/1.4 var(--font);
   -webkit-font-smoothing: antialiased;
   overflow: hidden;
+  /* Like a native app, taps, double taps and drags don't select the interface's own text. */
+  -webkit-user-select: none;
+  user-select: none;
+}
+/* What people type, and messages worth copying, can still be selected. */
+input,
+textarea,
+[contenteditable],
+.selectable {
+  -webkit-user-select: text;
+  user-select: text;
+}
+/* A double tap never zooms the page (pinching still can). Without specificity, so a part that sets its own
+   touch-action (the timeline, the canvas) keeps it. */
+:where(*) {
+  touch-action: manipulation;
 }
 button,
 input,

@@ -4,7 +4,7 @@
  *
  * To support a new file type: add a detector to `detectKind` and a branch to `probeFile`.
  */
-import { ALL_FORMATS, AudioSampleSink, BlobSource, CanvasSink, EncodedPacketSink, Input } from 'mediabunny';
+import { ALL_FORMATS, AudioSampleSink, BlobSource, CanvasSink, EncodedPacketSink, Input, type InputVideoTrack } from 'mediabunny';
 import type { Asset, AssetKind } from '../../core/types';
 import { createId } from '../../core/project';
 import { readGifInfo } from './sources';
@@ -91,6 +91,34 @@ export async function probeFile(file: File): Promise<ProbeResult> {
   }
 }
 
+/** A frame a little way in (the very first is often black), made small. */
+async function videoThumbnail(video: InputVideoTrack, durationMs: number): Promise<Blob | null> {
+  const sink = new CanvasSink(video, { width: Math.min(THUMB_SIZE * 2, video.displayWidth), fit: 'contain' });
+  const first = await video.getFirstTimestamp();
+  const frame = await sink.getCanvas(first + Math.min(1, durationMs / 1000 / 10));
+  return frame ? makeThumbnail(frame.canvas, frame.canvas.width, frame.canvas.height) : null;
+}
+
+/** The thumbnail of media already in a project: backups leave thumbnails out, so a restored project remakes them. */
+export async function remakeThumbnail(blob: Blob, asset: Asset): Promise<Blob | null> {
+  if (asset.kind === 'audio') return null;
+  if (asset.kind === 'image' || asset.kind === 'gif') {
+    const bmp = await createImageBitmap(blob);
+    try {
+      return await makeThumbnail(bmp, bmp.width, bmp.height);
+    } finally {
+      bmp.close();
+    }
+  }
+  const input = new Input({ source: new BlobSource(blob), formats: ALL_FORMATS });
+  try {
+    const video = await input.getPrimaryVideoTrack();
+    return video ? await videoThumbnail(video, asset.durationMs ?? 0) : null;
+  } finally {
+    input.dispose();
+  }
+}
+
 async function probeAv(file: File, base: Omit<Asset, 'kind'> & { kind: AssetKind }, kind: AssetKind): Promise<ProbeResult> {
   const input = new Input({ source: new BlobSource(file), formats: ALL_FORMATS });
   try {
@@ -101,10 +129,7 @@ async function probeAv(file: File, base: Omit<Asset, 'kind'> & { kind: AssetKind
       if (!(await canDecodeTrack(video))) throw new ImportError(`Can't import "${file.name}". ${decodeAdvice('video', video.codec)}`);
       const width = video.displayWidth;
       const height = video.displayHeight;
-      const sink = new CanvasSink(video, { width: Math.min(THUMB_SIZE * 2, width), fit: 'contain' });
-      const first = await video.getFirstTimestamp();
-      const frame = await sink.getCanvas(first + Math.min(1, durationMs / 1000 / 10));
-      const thumbnail = frame ? await makeThumbnail(frame.canvas, frame.canvas.width, frame.canvas.height) : null;
+      const thumbnail = await videoThumbnail(video, durationMs);
       const hasAudio = !!audio && (await canDecodeTrack(audio));
       const warnings: string[] = [];
       if (audio && !hasAudio) warnings.push(`"${file.name}" was imported without its sound. ${decodeAdvice('audio', audio.codec)}`);

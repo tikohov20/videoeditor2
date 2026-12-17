@@ -177,8 +177,12 @@ test.describe('small touch screens', () => {
     await page.getByTestId('dock-media').tap();
     await expect(page.getByTestId('import')).toBeVisible();
     await importFiles(page, ['image.jpg']);
-    await addAsset(page, 'image.jpg');
+    // Importing leaves the drawer open to pick from; its close button shuts it.
     await page.getByTestId('drawer-close').tap();
+    await expect(page.getByTestId('import')).toBeHidden();
+    await page.getByTestId('dock-media').tap();
+    // Adding to the timeline closes it by itself, to show the result.
+    await addAsset(page, 'image.jpg');
     await expect(page.getByTestId('import')).toBeHidden();
     await expect(clips(page)).toHaveCount(1);
 
@@ -201,7 +205,6 @@ test.describe('small touch screens', () => {
     await page.getByTestId('dock-media').tap();
     await tab(page, 'Elements');
     await page.locator(`button[title="${RED}"]`).tap();
-    await page.getByTestId('drawer-close').tap();
     const clip = clips(page).first();
     const b = (await clip.boundingBox())!;
     const touch = (type: string) =>

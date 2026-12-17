@@ -58,7 +58,11 @@ test.describe('saved projects', () => {
     await expect(now(page)).toHaveText('00:01:00');
   });
 
-  test('each project card says how much space the project takes', async ({ page }) => {
+  test('each project card says how much space the project takes, and the total agrees', async ({ page }) => {
+    // Like Safari, whose estimate leaves the media files out.
+    await page.addInitScript(() => {
+      navigator.storage.estimate = async () => ({ usage: 4_000, quota: 1e9 });
+    });
     await createProject(page);
     await importFiles(page, ['video.mp4']);
     await waitSaved(page);
@@ -69,6 +73,36 @@ test.describe('saved projects', () => {
     const kb = parseInt(await size.innerText());
     expect(kb).toBeGreaterThanOrEqual(155);
     expect(kb).toBeLessThan(1000);
+    await expect(page.getByTestId('storage-total')).toContainText(`${kb} KB used`);
+  });
+
+  test('everything stored can be deleted from the projects page, in every open tab', async ({ page, context }) => {
+    await createProject(page);
+    await importFiles(page, ['image.jpg']);
+    await waitSaved(page);
+    await page.getByRole('button', { name: 'Back to projects' }).click();
+    await page.evaluate(async () => {
+      localStorage.setItem('ve.timelineHeight', '250');
+      await (await caches.open('transformers-cache')).put('/model.onnx', new Response('weights'));
+    });
+    const other = await context.newPage();
+    await other.goto('/');
+    await expect(other.getByTestId('project-card')).toHaveCount(1);
+    await other.evaluate(() => ((window as unknown as { marked: boolean }).marked = true));
+
+    await page.getByTestId('wipe-all').click();
+    const go = page.getByTestId('wipe-go');
+    await expect(go).toBeDisabled();
+    await page.getByTestId('wipe-confirm').fill('delet');
+    await expect(go).toBeDisabled();
+    await page.getByTestId('wipe-confirm').fill('Delete');
+    await go.click();
+
+    await expect(page.getByTestId('project-card')).toHaveCount(0);
+    expect(await page.evaluate(async () => [localStorage.length, (await caches.keys()).length])).toEqual([0, 0]);
+    // The other tab let go of the database and started afresh, rather than holding the deletion up.
+    await expect.poll(() => other.evaluate(() => (window as unknown as { marked?: boolean }).marked ?? false)).toBe(false);
+    await expect(other.getByTestId('project-card')).toHaveCount(0);
   });
 
   test('a failed save is reported once and retried until it works', async ({ page }) => {
@@ -232,6 +266,26 @@ test.describe('loading', () => {
 test.describe('phones', () => {
   test.use({ viewport: { width: 390, height: 780 }, hasTouch: true, isMobile: true });
 
+  test('a double tap never zooms, and taps do not select the interface text', async ({ page }) => {
+    await createProject(page);
+    const style = (testId: string) => page.getByTestId(testId).evaluate((el) => [getComputedStyle(el).touchAction, getComputedStyle(el).userSelect]);
+    expect(await style('dock-media')).toEqual(['manipulation', 'none']);
+    expect(await style('timecode')).toEqual(['manipulation', 'none']);
+    await page.getByTestId('dock-inspector').tap();
+    const field = page.getByTestId('inspector').locator('input').first();
+    expect(await field.evaluate((el) => getComputedStyle(el).userSelect)).toBe('text');
+  });
+
+  test('adding something from the Add drawer closes it, to show the result', async ({ page }) => {
+    await createProject(page);
+    await page.getByTestId('dock-media').tap();
+    await page.getByRole('tab', { name: 'Elements' }).tap();
+    await page.locator(`button[title="${RED}"]`).tap();
+    await expect(page.getByTestId('drawer-close')).toHaveCount(0);
+    await expect(clips(page)).toHaveCount(1);
+    await expect(page.getByTestId('viewer-canvas')).toBeInViewport();
+  });
+
   test('the project list and the top bar fit', async ({ page }) => {
     await page.goto('/');
     for (const b of await page.getByRole('button').all()) {
@@ -249,7 +303,6 @@ test.describe('phones', () => {
     await page.getByTestId('dock-media').tap();
     await page.getByRole('tab', { name: 'Elements' }).tap();
     await page.locator(`button[title="${RED}"]`).tap();
-    await page.getByTestId('drawer-close').tap();
     await clips(page).first().tap();
     await page.getByTestId('dock-inspector').tap();
 
@@ -265,12 +318,48 @@ test.describe('phones', () => {
     for (const id of ['split', 'ripple-mode']) expect((await page.getByTestId(id).boundingBox())!.height).toBeGreaterThanOrEqual(36);
   });
 
+  test('on empty space a swipe scrolls and selects nothing; holding still, then dragging, selects', async ({ page }) => {
+    await createProject(page);
+    await page.getByTestId('dock-media').tap();
+    await page.getByRole('tab', { name: 'Elements' }).tap();
+    await page.locator(`button[title="${RED}"]`).tap();
+    await page.getByRole('button', { name: 'Track', exact: true }).tap();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.clip.selected')).toHaveCount(0);
+
+    // The new track's lane, with nothing on it, and the clip's beside it.
+    const clip = (await clips(page).first().boundingBox())!;
+    const scroller = page.locator('.timeline .scroller');
+    const lane = (await page.locator('.lane').filter({ hasNot: page.locator('.clip') }).boundingBox())!;
+    const y = lane.y + lane.height / 2;
+    const x = clip.x + clip.width / 2;
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Input.synthesizeScrollGesture', { x, y, xDistance: -150, gestureSourceType: 'touch', speed: 600 });
+    await expect.poll(() => scroller.evaluate((el) => el.scrollLeft)).toBeGreaterThan(50);
+    await expect(page.locator('.clip.selected')).toHaveCount(0);
+    await expect(page.getByTestId('marquee')).toHaveCount(0);
+
+    // Hold, then drag over the clip: the box selects it, and the timeline stays put.
+    await scroller.evaluate((el) => (el.scrollLeft = 0));
+    const at = (dx: number, dy: number) => [{ x: x + dx, y: y + dy, id: 1 }];
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: at(0, 0) });
+    await page.waitForTimeout(700);
+    // Towards the clip's lane.
+    const down = clip.y > lane.y ? 1 : -1;
+    for (let d = 10; d <= 60; d += 10) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: at(-d, down * d) });
+    await expect(page.getByTestId('marquee')).toBeVisible();
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await expect(page.locator('.clip.selected')).toHaveCount(1);
+    await expect(page.getByTestId('marquee')).toHaveCount(0);
+    expect(await scroller.evaluate((el) => el.scrollLeft)).toBe(0);
+    await expect(page.getByTestId('timeline-menu')).toHaveCount(0);
+  });
+
   test('a swipe over a clip scrolls the timeline, a tap selects it, and two fingers zoom', async ({ page }) => {
     await createProject(page);
     await page.getByTestId('dock-media').tap();
     await page.getByRole('tab', { name: 'Elements' }).tap();
     await page.locator(`button[title="${RED}"]`).tap();
-    await page.getByTestId('drawer-close').tap();
     await page.keyboard.press('Escape');
     await expect(page.locator('.clip.selected')).toHaveCount(0);
 
