@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
-import { Archive, ArchiveRestore, Clapperboard, Copy, MoreHorizontal, Pencil, Plus, Trash2, Upload } from '@lucide/vue';
+import { Archive, ArchiveRestore, Clapperboard, Copy, MessageSquareHeart, MoreHorizontal, Pencil, Plus, Trash2, Upload } from '@lucide/vue';
 import Modal from '../components/Modal.vue';
 import { vFocus } from '../components/vFocus';
 import { repository } from '../repository';
@@ -30,6 +30,9 @@ const confirmDelete = ref<ProjectSummary | null>(null);
 const menuFor = ref<string | null>(null);
 const usage = ref<{ usage: number; quota: number } | null>(null);
 const sizes = ref<Record<string, number>>({});
+
+const FEEDBACK_EMAIL = 'palmtop_shire2b@icloud.com';
+const feedbackLink = `mailto:${FEEDBACK_EMAIL}?subject=${encodeURIComponent('Video editor feedback')}`;
 /**
  * The total under the list. The browser's own estimate can't be trusted alone: Safari's leaves the media files
  * out (a few KB for projects of many MB), so it never shows less than the projects measured add up to. The
@@ -45,6 +48,7 @@ const totalUsed = computed(() => {
 const confirmWipe = ref(false);
 const wipeText = ref('');
 const wiping = ref(false);
+const wipeBlocked = ref(false);
 const wipeArmed = computed(() => wipeText.value.trim().toLowerCase() === 'delete' && !wiping.value);
 function askWipe() {
   wipeText.value = '';
@@ -58,8 +62,9 @@ async function wipeEverything() {
     return;
   }
   wiping.value = true;
+  wipeBlocked.value = false;
   try {
-    await deleteAllData(() => repository.close());
+    await deleteAllData(() => repository.close(), { onBlocked: () => (wipeBlocked.value = true) });
     // Start afresh: every list, picture and setting on screen came from what was just deleted.
     location.reload();
   } catch (e) {
@@ -325,6 +330,17 @@ onBeforeUnmount(() => {
           </ul>
         </template>
       </template>
+
+      <section v-if="!loading" class="feedback" data-testid="feedback" aria-labelledby="feedback-title">
+        <MessageSquareHeart :size="20" class="feedback-icon" aria-hidden="true" />
+        <div>
+          <h2 id="feedback-title">Got feedback?</h2>
+          <p class="muted">
+            Found a bug, missing a feature, or have an idea? Write to
+            <a class="selectable" :href="feedbackLink">{{ FEEDBACK_EMAIL }}</a>. It helps decide what comes next.
+          </p>
+        </div>
+      </section>
     </main>
     <footer class="muted small">
       <span v-if="totalUsed != null" data-testid="storage-total">Stored locally in this browser · {{ fmtBytes(totalUsed) }} used</span>
@@ -366,17 +382,21 @@ onBeforeUnmount(() => {
       </template>
     </Modal>
 
-    <Modal v-if="confirmWipe" title="Delete everything?" @close="confirmWipe = false">
+    <Modal v-if="confirmWipe" title="Delete everything?" @close="!wiping && (confirmWipe = false)">
       <p>
         Every project<template v-if="projects.length"> ({{ projects.length }})</template>, all imported media, cached previews, downloaded AI models and
         settings will be permanently removed from this browser. Backup files you saved stay where they are.
       </p>
       <label class="wipe-confirm">
         Type <b>delete</b> to confirm
-        <input v-model="wipeText" class="input" data-testid="wipe-confirm" autocomplete="off" v-focus @keydown.enter="wipeEverything" />
+        <input v-model="wipeText" class="input" data-testid="wipe-confirm" autocomplete="off" :disabled="wiping" v-focus @keydown.enter="wipeEverything" />
       </label>
+      <p v-if="wipeBlocked" class="wipe-blocked" role="status" data-testid="wipe-blocked">
+        Another tab of this app is still using its data, so this is waiting for it. Close or reload the app's other tabs
+        and it will finish.
+      </p>
       <template #footer>
-        <button class="btn" @click="confirmWipe = false">Cancel</button>
+        <button class="btn" :disabled="wiping" @click="confirmWipe = false">Cancel</button>
         <button class="btn primary" style="background: var(--danger); border-color: var(--danger)" :disabled="!wipeArmed" data-testid="wipe-go" @click="wipeEverything">
           {{ wiping ? 'Deleting…' : 'Delete everything' }}
         </button>
@@ -657,10 +677,41 @@ footer {
   text-align: center;
   padding: 12px;
 }
+.feedback {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  max-width: 560px;
+  margin: 40px auto 0;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg-1);
+}
+.feedback h2 {
+  margin: 0 0 2px;
+  font-size: 14px;
+}
+.feedback p {
+  margin: 0;
+}
+.feedback a {
+  color: var(--accent);
+  overflow-wrap: anywhere;
+}
+.feedback-icon {
+  flex: none;
+  margin-top: 1px;
+  color: var(--accent);
+}
 .wipe {
   height: 26px;
   padding: 0 8px;
   font-size: 12px;
+}
+.wipe-blocked {
+  margin: 12px 0 0;
+  color: var(--warning, #f5a524);
 }
 .wipe-confirm {
   display: grid;

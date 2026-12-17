@@ -105,6 +105,34 @@ test.describe('saved projects', () => {
     await expect(other.getByTestId('project-card')).toHaveCount(0);
   });
 
+  test('a tab that will not let go of the data holds the deletion up, and the page says so', async ({ page, context }) => {
+    await createProject(page);
+    await page.getByRole('button', { name: 'Back to projects' }).click();
+    // Like a tab running an older version of the app: it keeps the database open when asked to let go.
+    const old = await context.newPage();
+    await old.goto('/favicon.svg');
+    await old.evaluate(
+      () =>
+        new Promise<void>((resolve) => {
+          const req = indexedDB.open('video-editor');
+          req.onsuccess = () => {
+            (window as unknown as { held: IDBDatabase }).held = req.result;
+            resolve();
+          };
+        }),
+    );
+
+    await page.getByTestId('wipe-all').click();
+    await page.getByTestId('wipe-confirm').fill('delete');
+    await page.getByTestId('wipe-go').click();
+    await expect(page.getByTestId('wipe-blocked')).toBeVisible();
+    await expect(page.getByTestId('wipe-go')).toBeDisabled();
+
+    await old.evaluate(() => (window as unknown as { held: IDBDatabase }).held.close());
+    await expect(page.getByTestId('project-card')).toHaveCount(0);
+    await expect(page.getByTestId('wipe-blocked')).toHaveCount(0);
+  });
+
   test('a failed save is reported once and retried until it works', async ({ page }) => {
     await createProject(page);
     await solid(page);
@@ -230,6 +258,16 @@ test.describe('accessibility', () => {
     await page.keyboard.press('Escape');
     await expect(dialog).toHaveCount(0);
     await expect(page.getByTestId('export')).toBeFocused();
+  });
+
+  test('the projects page invites feedback by email', async ({ page }) => {
+    await page.goto('/');
+    const link = page.getByTestId('feedback').getByRole('link', { name: 'palmtop_shire2b@icloud.com' });
+    await expect(link).toBeVisible();
+    expect(await link.getAttribute('href')).toBe('mailto:palmtop_shire2b@icloud.com?subject=Video%20editor%20feedback');
+    await createProject(page);
+    await page.getByRole('button', { name: 'Back to projects' }).click();
+    await expect(page.getByTestId('feedback')).toBeVisible();
   });
 
   test('the file buttons on the home screen can be reached by keyboard, and look clickable', async ({ page }) => {

@@ -12,6 +12,9 @@ export const DB_VERSION = 1;
 
 export type StoreName = 'projects' | 'media' | 'derived';
 
+/** Set while this tab deletes everything: its own stray connections then close without reloading the page. */
+export const deletion = { running: false };
+
 export function openDatabase(name = DB_NAME, factory: IDBFactory = indexedDB): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const req = factory.open(name, DB_VERSION);
@@ -32,7 +35,7 @@ export function openDatabase(name = DB_NAME, factory: IDBFactory = indexedDB): P
       // The connection stays closed until then, so nothing here writes the old data back.
       db.onversionchange = () => {
         db.close();
-        if (typeof location !== 'undefined') location.reload();
+        if (!deletion.running && typeof location !== 'undefined') location.reload();
       };
       resolve(db);
     };
