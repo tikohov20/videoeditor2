@@ -24,8 +24,8 @@ function scaleToFrame(label: string, pick: (a: number, b: number) => number) {
 </script>
 
 <template>
-  <div class="insp-section">
-    <span class="section-title">Arrange</span>
+  <!-- Alignment, fit and flip: a toolbar at the top of the Transform section. -->
+  <div class="arrange" role="toolbar" aria-label="Arrange">
     <div class="buttons">
       <button class="icon-btn sm" title="Align left" data-testid="align-left" @click="place('Align', (t) => ({ x: halfW(t) }))"><AlignStartVertical :size="14" /></button>
       <button class="icon-btn sm" title="Center horizontally" data-testid="align-center-x" @click="place('Align', () => ({ x: frame().width / 2 }))"><AlignCenterVertical :size="14" /></button>
@@ -34,6 +34,7 @@ function scaleToFrame(label: string, pick: (a: number, b: number) => number) {
       <button class="icon-btn sm" title="Center vertically" data-testid="align-center-y" @click="place('Align', () => ({ y: frame().height / 2 }))"><AlignCenterHorizontal :size="14" /></button>
       <button class="icon-btn sm" title="Align bottom" data-testid="align-bottom" @click="place('Align', (t) => ({ y: frame().height - halfH(t) }))"><AlignEndHorizontal :size="14" /></button>
     </div>
+    <span class="sep" aria-hidden="true" />
     <div class="buttons">
       <button class="icon-btn sm" title="Fit inside the frame" data-testid="fit" @click="scaleToFrame('Fit', Math.min)"><Minimize :size="14" /></button>
       <button class="icon-btn sm" title="Fill the frame" data-testid="fill" @click="scaleToFrame('Fill', Math.max)"><Maximize :size="14" /></button>
@@ -44,8 +45,25 @@ function scaleToFrame(label: string, pick: (a: number, b: number) => number) {
 </template>
 
 <style scoped>
+.arrange {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 2px;
+  margin-bottom: 2px;
+}
 .buttons {
   display: flex;
-  gap: 2px;
+  gap: 1px;
+}
+.buttons .icon-btn {
+  width: 24px;
+  height: 24px;
+}
+.sep {
+  width: 1px;
+  height: 16px;
+  background: var(--line);
 }
 </style>

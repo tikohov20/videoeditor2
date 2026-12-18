@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import InspectorPanel from './InspectorPanel.vue';
 import { onBeforeUnmount } from 'vue';
 import { AlignCenter, AlignLeft, AlignRight, Bold, Italic } from '@lucide/vue';
 import NumberField from '../../components/NumberField.vue';
@@ -45,8 +46,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="section">
-    <span class="section-title">Text</span>
+  <InspectorPanel id="text" title="Text">
     <textarea class="input" rows="3" :value="clip.text" data-testid="text-input" @input="onText(($event.target as HTMLTextAreaElement).value)" @blur="onBlur" />
     <select class="input" :value="clip.style.fontFamily" @change="style({ fontFamily: ($event.target as HTMLSelectElement).value })">
       <option v-for="f in FONTS" :key="f.value" :value="f.value">{{ f.label }}</option>
@@ -84,7 +84,7 @@ onBeforeUnmount(() => {
         <NumberField :model-value="clip.style.shadowBlur ?? 0" label="Blur" :min="0" :max="200" @update:model-value="(v: number) => style({ shadowBlur: Math.round(v) })" />
       </template>
     </div>
-  </div>
+  </InspectorPanel>
 </template>
 
 <style scoped>

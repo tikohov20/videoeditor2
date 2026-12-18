@@ -115,6 +115,28 @@ export function removeKeyframeAt(frames: readonly Keyframe[] | undefined, time: 
   return (frames ?? []).filter((k) => Math.abs(k.time - time) > KEYFRAME_EPSILON);
 }
 
+/**
+ * The values that are keyed together with `prop`: the whole transform, the whole filter or the whole mask.
+ * The section diamonds key a group at once, and once any value of a group is animated, changing
+ * another one of its values animates that one too.
+ */
+export function keyframeGroup(prop: KeyframeProp): readonly KeyframeProp[] {
+  if (prop.startsWith('filter.')) return FILTER_KEYS;
+  if (prop.startsWith('mask.')) return MASK_KEYS;
+  if (prop === 'volume') return VOLUME_KEYS;
+  return ANIMATABLE_PROPS;
+}
+export const FILTER_KEYS: readonly KeyframeProp[] = FILTER_PROPS.map((p) => `filter.${p}` as const);
+export const MASK_KEYS: readonly KeyframeProp[] = MASK_PROPS.map((p) => `mask.${p}` as const);
+const VOLUME_KEYS: readonly KeyframeProp[] = ['volume'];
+
+/** Distinct keyframe times (relative, sorted) of the given values. */
+export function groupKeyframeTimes(keyframes: KeyframeMap, props: readonly KeyframeProp[]): TimeMs[] {
+  const set = new Set<number>();
+  for (const p of props) for (const k of keyframes[p] ?? []) set.add(k.time);
+  return [...set].sort((a, b) => a - b);
+}
+
 /** All distinct keyframe times of a clip (relative), sorted. */
 export function keyframeTimes(keyframes: KeyframeMap): TimeMs[] {
   const set = new Set<number>();

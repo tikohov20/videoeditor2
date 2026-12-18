@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import InspectorPanel from './InspectorPanel.vue';
 import { computed } from 'vue';
 import { Crop as CropIcon, RotateCcw } from '@lucide/vue';
 import NumberField from '../../components/NumberField.vue';
@@ -17,11 +18,10 @@ const SIDES: { key: keyof Crop; label: string }[] = [
 </script>
 
 <template>
-  <div class="insp-section">
-    <div class="head">
-      <span class="section-title">Crop</span>
+  <InspectorPanel id="crop" title="Crop">
+    <template #actions>
       <button class="icon-btn sm" title="Remove crop" data-testid="crop-reset" :disabled="!clip.crop" @click="editor.setCrop(clip.id, undefined)"><RotateCcw :size="13" /></button>
-    </div>
+    </template>
     <button class="btn drag" :class="{ active: editor.cropping.value === clip.id }" data-testid="crop-mode" @click="editor.cropping.value = editor.cropping.value === clip.id ? null : clip.id">
       <CropIcon :size="14" /> {{ editor.cropping.value === clip.id ? 'Finish cropping' : 'Crop on the preview' }}
     </button>
@@ -41,15 +41,10 @@ const SIDES: { key: keyof Crop; label: string }[] = [
         @update:model-value="(v: number) => editor.setCrop(clip.id, { ...crop, [s.key]: v })"
       />
     </div>
-  </div>
+  </InspectorPanel>
 </template>
 
 <style scoped>
-.head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
 .drag {
   justify-content: center;
 }

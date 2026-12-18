@@ -9,6 +9,7 @@
  */
 import { shallowRef, type ShallowRef } from 'vue';
 import type { Asset, Clip, ClipFilter, ClipLoop, Crop, KeyframeProp, TranscriptWord, Id, Project, TextStyle, TimeMs, Transform, TransitionType } from '../core/types';
+import { ANIMATABLE_PROPS } from '../core/types';
 import * as cmd from '../core/commands';
 import { History } from '../core/history';
 import {
@@ -29,7 +30,7 @@ import {
 import { buildAudioPlan, buildScene, sourceTimeFor } from '../core/scene';
 import { detectBeats, duckingKeyframes, findActiveRanges, findQuietRanges, type TimeRange } from '../core/audioAnalysis';
 import { DEFAULT_ZOOM, clamp, clampZoom, frameDuration, gapAt, snapToFrame } from '../core/timeline';
-import { ProjectRepository, derivedKeys } from '../storage/projectRepository';
+import { PROJECT_THUMB_EVENT, ProjectRepository, derivedKeys } from '../storage/projectRepository';
 import { MediaManager } from '../engine/media/mediaManager';
 import { AudioPreview } from '../engine/audio/audioPreview';
 import { ImportError, PEAKS_PER_SECOND, probeFile, remakeThumbnail, type Filmstrip } from '../engine/media/importer';
@@ -163,6 +164,9 @@ export class Editor {
   /** Failed saves in a row: the first one is reported, and retries back off. */
   private saveFailures = 0;
   private lastThumbAt = 0;
+    /** Saved since the projects list's picture was last made. */
+  private thumbStale = false;
+  private thumbPromise: Promise<void> | null = null;
   private clipboard: Clip[] = [];
   private raf = 0;
   private clock: { ctxStart: number; perfStart: number; from: TimeMs; ctx: AudioContext | null } | null = null;
@@ -349,6 +353,7 @@ export class Editor {
         this.saveFailures = 0;
         // Only mark saved if nothing changed while saving.
         if (this.saveStatus.value === 'saving') this.saveStatus.value = 'saved';
+        this.thumbStale = true;
         if (Date.now() - this.lastThumbAt > THUMB_INTERVAL) void this.saveProjectThumbnail();
       } catch (e) {
         console.error('[Editor] save failed', e);
@@ -366,15 +371,23 @@ export class Editor {
     await this.savePromise;
   }
 
-  /** Render a small poster frame for the projects list. */
-  async saveProjectThumbnail() {
-    this.lastThumbAt = Date.now();
+  /** Render a small poster frame for the projects list. One at a time. */
+  saveProjectThumbnail(): Promise<void> {
+    this.thumbPromise ??= this.renderProjectThumbnail().finally(() => (this.thumbPromise = null));
+    return this.thumbPromise;
+  }
+
+  private async renderProjectThumbnail() {
     if (typeof OffscreenCanvas === 'undefined') return;
     try {
       const p = this.project.value;
       const dur = projectDuration(p);
+      // An empty project has nothing to show, and doesn't hold back the picture once something is added.
       if (!dur) return;
-      const t = Math.min(dur - 1, Math.max(this.time.value, 0));
+      this.lastThumbAt = Date.now();
+      this.thumbStale = false;
+      // Where the user left the playhead; at the very start, a little way in, once titles have usually animated in.
+      const t = this.time.value > 0 ? Math.min(dur - 1, this.time.value) : Math.min(dur / 2, 2500);
       const nodes = buildScene(p, t);
       await this.media.prepare(nodes);
       const scale = 320 / Math.max(p.settings.width, p.settings.height);
@@ -382,7 +395,10 @@ export class Editor {
       renderScene(c.getContext('2d')!, p.settings, nodes, (n) => this.media.frameFor(n), { scale });
       const blob = await c.convertToBlob({ type: 'image/jpeg', quality: 0.7 });
       await this.repo.putDerived(p.id, derivedKeys.projectThumb(p.id), blob);
+      // The projects list may already be showing (this runs as the editor closes): it picks the new one up.
+      if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(PROJECT_THUMB_EVENT, { detail: p.id }));
     } catch (e) {
+      this.thumbStale = true;
       console.warn('[Editor] thumbnail failed', e);
     }
   }
@@ -1409,6 +1425,22 @@ export class Editor {
     this.apply('Keyframe', (p) => cmd.toggleKeyframe(p, clipId, prop, this.time.value));
   }
 
+  /** Key several values at once at the playhead, or remove them all when all are keyed there. */
+  toggleKeyframes(clipId: Id, props: readonly KeyframeProp[]) {
+    this.apply('Keyframe', (p) => cmd.toggleKeyframes(p, clipId, props, this.time.value));
+  }
+
+  /** Key the whole transform of each selected clip under the playhead (Shift+K). */
+  keyframeSelection() {
+    const t = this.time.value;
+    const ids = this.selectedClips.filter((c) => 'transform' in c && t >= c.start && t <= c.start + c.duration).map((c) => c.id);
+    if (!ids.length) {
+      this.toast('Select a clip under the playhead to keyframe it');
+      return;
+    }
+    this.apply('Keyframe', (p) => ids.reduce((acc, id) => cmd.toggleKeyframes(acc, id, ANIMATABLE_PROPS, t), p));
+  }
+
   updateClip(clipId: Id, patch: Record<string, unknown>, label = 'Edit clip') {
     this.apply(label, (p) => cmd.updateClip(p, clipId, patch as never));
   }
@@ -1448,6 +1480,9 @@ export class Editor {
     this.previewJobs.dispose();
     this.proxyJobs.dispose();
     await this.save();
+    // The projects list shows the project as it was left, even when it was edited for only a moment.
+    await this.thumbPromise;
+    if (this.thumbStale) await this.saveProjectThumbnail();
     this.disposed = true;
     if (this.resyncTimer) clearTimeout(this.resyncTimer);
     this.media.dispose();

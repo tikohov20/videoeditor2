@@ -6,7 +6,6 @@ import TransformSection from './TransformSection.vue';
 import TextSection from './TextSection.vue';
 import SpeedSection from './SpeedSection.vue';
 import FadeSection from './FadeSection.vue';
-import ArrangeSection from './ArrangeSection.vue';
 import ShapeSection from './ShapeSection.vue';
 import FilterSection from './FilterSection.vue';
 import TransitionSection from './TransitionSection.vue';
@@ -17,6 +16,8 @@ import CropSection from './CropSection.vue';
 import MaskSection from './MaskSection.vue';
 import AnimationSection from './AnimationSection.vue';
 import KeyframeButton from './KeyframeButton.vue';
+import InspectorPanel from './InspectorPanel.vue';
+import TimingSection from './TimingSection.vue';
 import { clipVolumeAt } from '../../../core/keyframes';
 import { clipAfter } from '../../../core/project';
 import type { MediaClip, Project, SolidClip } from '../../../core/types';
@@ -26,8 +27,7 @@ const SolidSection = defineComponent({
   setup(props) {
     const editor = useEditor();
     return () =>
-      h('div', { class: 'insp-section' }, [
-        h('span', { class: 'section-title' }, 'Color'),
+      h(InspectorPanel, { id: 'color', title: 'Color' }, () => [
         h('label', { class: 'insp-inline' }, [
           h('input', {
             type: 'color',
@@ -52,8 +52,7 @@ const AudioSection = defineComponent({
     let dragging = false;
     const volume = () => clipVolumeAt(props.clip, editor.slowTime.value - props.clip.start);
     return () =>
-      h('div', { class: 'insp-section' }, [
-        h('span', { class: 'section-title' }, 'Audio'),
+      h(InspectorPanel, { id: 'audio', title: 'Volume' }, () => [
         h('label', { class: 'insp-inline' }, [
           'Volume',
           h('input', {
@@ -75,7 +74,7 @@ const AudioSection = defineComponent({
             onInput: (e: Event) => editor.setAnimated(props.clip.id, 'volume', Number((e.target as HTMLInputElement).value), 'Volume'),
           }),
           h('span', { style: 'width:40px;text-align:right', class: 'muted', 'data-testid': 'volume-value' }, `${Math.round(volume() * 100)}%`),
-          h(KeyframeButton, { clip: props.clip, prop: 'volume' }),
+          h(KeyframeButton, { clip: props.clip, prop: 'volume', nav: true }),
         ]),
         editor.audioProblems.value[props.clip.assetId] &&
           h('p', { class: 'warn-note', 'data-testid': 'audio-problem', style: 'margin:0;font-size:12px;color:var(--warn)' }, `This sound can't play. ${editor.audioProblems.value[props.clip.assetId]}`),
@@ -101,19 +100,26 @@ const hasSpeed = (clip: MediaClip, project: { assets: Record<string, { kind: str
   return !!kind && kind !== 'image';
 };
 
+/** Audio settings get their own tab, except on a sound clip, where they are what the clip is. */
+const audioTab = (clip: MediaClip, project: Project) => (hasVisual(clip, project) ? 'audio' : 'main');
+/** Fades sit with the animations, or with the sound when there is nothing to see. */
+const fadeTab = (clip: MediaClip, project: Project) => (hasVisual(clip, project) ? 'animate' : 'main');
+/** An adjustment layer is nothing but its filter. */
+const filterTab = (clip: MediaClip) => ((clip.type as string) === 'adjustment' ? 'main' : 'effects');
+
 registerInspectorSection({ id: 'text', title: 'Text', types: ['text'], component: TextSection, order: 10 });
 registerInspectorSection({ id: 'shape', title: 'Shape', types: ['shape'], component: ShapeSection, order: 10 });
 registerInspectorSection({ id: 'solid', title: 'Color', types: ['solid'], component: SolidSection, order: 10 });
 registerInspectorSection({ id: 'transform', title: 'Transform', types: ['*'], component: TransformSection, order: 20, when: hasVisual as never });
-registerInspectorSection({ id: 'arrange', title: 'Arrange', types: ['*'], component: ArrangeSection, order: 21, when: hasVisual as never });
-registerInspectorSection({ id: 'speed', title: 'Speed', types: ['media'], component: SpeedSection, order: 25, when: hasSpeed as never });
-registerInspectorSection({ id: 'audio', title: 'Audio', types: ['media'], component: AudioSection, order: 30, when: hasAudio as never });
-registerInspectorSection({ id: 'audio-tools', title: 'Audio tools', types: ['media'], component: AudioToolsSection, order: 31, when: hasAudio as never });
 registerInspectorSection({ id: 'crop', title: 'Crop', types: ['media'], component: CropSection, order: 22, when: hasPixels as never });
-registerInspectorSection({ id: 'animation', title: 'Animation', types: ['*'], component: AnimationSection, order: 23, when: hasVisual as never });
-registerInspectorSection({ id: 'mask', title: 'Mask', types: ['*'], component: MaskSection, order: 24, when: hasVisual as never });
-registerInspectorSection({ id: 'filter', title: 'Filter', types: ['*'], component: FilterSection, order: 35, when: hasFilter as never });
-registerInspectorSection({ id: 'background', title: 'Background', types: ['media'], component: BackgroundSection, order: 26, when: hasPixels as never });
-registerInspectorSection({ id: 'key', title: 'Green screen', types: ['media'], component: KeySection, order: 36, when: hasPixels as never });
-registerInspectorSection({ id: 'transition', title: 'Transition', types: ['*'], component: TransitionSection, order: 45, when: ((clip: MediaClip, project: Project) => hasVisual(clip, project) && !!clipAfter(project, clip)) as never });
-registerInspectorSection({ id: 'fade', title: 'Fade', types: ['*'], component: FadeSection, order: 40 });
+registerInspectorSection({ id: 'audio', title: 'Volume', types: ['media'], component: AudioSection, order: 30, when: hasAudio as never, tab: audioTab as never });
+registerInspectorSection({ id: 'audio-tools', title: 'Audio tools', types: ['media'], component: AudioToolsSection, order: 31, when: hasAudio as never, tab: audioTab as never });
+registerInspectorSection({ id: 'fade', title: 'Fade', types: ['*'], component: FadeSection, order: 40, tab: fadeTab as never });
+registerInspectorSection({ id: 'timing', title: 'Timing', types: ['*'], component: TimingSection, order: 90 });
+registerInspectorSection({ id: 'animation', title: 'Animation', types: ['*'], component: AnimationSection, order: 10, when: hasVisual as never, tab: 'animate' });
+registerInspectorSection({ id: 'transition', title: 'Transition', types: ['*'], component: TransitionSection, order: 45, tab: 'animate', when: ((clip: MediaClip, project: Project) => hasVisual(clip, project) && !!clipAfter(project, clip)) as never });
+registerInspectorSection({ id: 'filter', title: 'Filter', types: ['*'], component: FilterSection, order: 35, when: hasFilter as never, tab: filterTab as never });
+registerInspectorSection({ id: 'mask', title: 'Mask', types: ['*'], component: MaskSection, order: 37, when: hasVisual as never, tab: 'effects' });
+registerInspectorSection({ id: 'key', title: 'Green screen', types: ['media'], component: KeySection, order: 38, when: hasPixels as never, tab: 'effects' });
+registerInspectorSection({ id: 'background', title: 'Background', types: ['media'], component: BackgroundSection, order: 39, when: hasPixels as never, tab: 'effects' });
+registerInspectorSection({ id: 'speed', title: 'Speed', types: ['media'], component: SpeedSection, order: 25, when: hasSpeed as never, tab: 'speed' });

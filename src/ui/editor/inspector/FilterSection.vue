@@ -1,11 +1,12 @@
 <script setup lang="ts">
+import InspectorPanel from './InspectorPanel.vue';
 import { computed } from 'vue';
 import { RotateCcw } from '@lucide/vue';
 import NumberField from '../../components/NumberField.vue';
 import KeyframeButton from './KeyframeButton.vue';
 import { useEditor } from '../context';
 import { isNeutralFilter } from '../../../core/project';
-import { resolveFilter } from '../../../core/keyframes';
+import { FILTER_KEYS, resolveFilter } from '../../../core/keyframes';
 import * as cmd from '../../../core/commands';
 import { FILTER_PROPS, type FilterProp, type VisualClipBase } from '../../../core/types';
 
@@ -37,11 +38,11 @@ function reset() {
 </script>
 
 <template>
-  <div class="insp-section">
-    <div class="head">
-      <span class="section-title">Filter</span>
+  <InspectorPanel id="filter" title="Filter">
+    <template #actions>
+      <KeyframeButton :clip="clip" :group="FILTER_KEYS" what="every filter value" nav testid="kf-filter" />
       <button class="icon-btn sm" title="Reset filter" data-testid="filter-reset" :disabled="isNeutralFilter(filter)" @click="reset"><RotateCcw :size="13" /></button>
-    </div>
+    </template>
     <div v-for="r in ROWS" :key="r.key" class="row">
       <NumberField
         :model-value="filter[r.key] ?? 0"
@@ -58,15 +59,10 @@ function reset() {
       />
       <KeyframeButton :clip="clip" :prop="`filter.${r.key}`" />
     </div>
-  </div>
+  </InspectorPanel>
 </template>
 
 <style scoped>
-.head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
 .row {
   display: grid;
   grid-template-columns: 1fr auto;

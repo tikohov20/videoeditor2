@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import InspectorPanel from './InspectorPanel.vue';
 import { computed } from 'vue';
 import NumberField from '../../components/NumberField.vue';
 import { useEditor } from '../context';
@@ -23,8 +24,7 @@ function setLength(key: 'animIn' | 'animOut', seconds: number) {
 </script>
 
 <template>
-  <div class="insp-section">
-    <span class="section-title">Animation</span>
+  <InspectorPanel id="animation" title="Animation">
     <div v-for="side in [{ key: 'animIn', label: 'In' }, { key: 'animOut', label: 'Out' }] as const" :key="side.key" class="row">
       <span class="muted">{{ side.label }}</span>
       <select class="input" :data-testid="`${side.key}-type`" :value="clip[side.key]?.type ?? ''" @change="setType(side.key, ($event.target as HTMLSelectElement).value)">
@@ -54,7 +54,7 @@ function setLength(key: 'animIn' | 'animOut', seconds: number) {
         <option v-for="l in LOOP_TYPES" :key="l.id" :value="l.id">{{ l.label }}</option>
       </select>
     </div>
-  </div>
+  </InspectorPanel>
 </template>
 
 <style scoped>

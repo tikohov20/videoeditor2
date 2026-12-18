@@ -3,7 +3,7 @@ import { copyFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ALL_FORMATS, FilePathSource, Input } from 'mediabunny';
-import { addAsset, createProject, importFiles } from './helpers';
+import { addAsset, createProject, importFiles, showControl } from './helpers';
 
 const clips = (page: Page) => page.getByTestId('clip');
 const status = (page: Page) => page.getByTestId('toast');
@@ -58,6 +58,7 @@ const decodeAudio = (page: Page, path: string) =>
   }, readFileSync(path).toString('base64'));
 
 async function setNumber(page: Page, id: string, value: string) {
+  await showControl(page, id);
   const input = page.getByTestId(id).locator('input');
   await input.fill(value);
   await input.press('Enter');
@@ -91,6 +92,7 @@ test.describe('explaining what cannot play', () => {
     await page.getByTestId('play').click();
     await expect(status(page)).toContainText("can't play");
     await page.getByTestId('play').click();
+    await showControl(page, 'audio-problem');
     await expect(page.getByTestId('audio-problem')).toContainText('AAC');
   });
 

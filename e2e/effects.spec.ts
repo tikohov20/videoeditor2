@@ -3,7 +3,7 @@ import { copyFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ALL_FORMATS, FilePathSource, Input } from 'mediabunny';
-import { addAsset, createProject, importFiles } from './helpers';
+import { addAsset, createProject, importFiles, showControl } from './helpers';
 
 const RED = '#f05252';
 const BLUE = '#4f8cff';
@@ -38,6 +38,7 @@ const colorfulness = (page: Page) =>
   });
 
 async function setNumber(page: Page, id: string, value: string) {
+  await showControl(page, id);
   const input = page.getByTestId(id).locator('input');
   await input.fill(value);
   await input.press('Enter');
@@ -159,6 +160,7 @@ test.describe('transitions', () => {
     await lane.hover();
     await page.getByTestId('cut').click();
     await expect(page.getByTestId('transition-band')).toHaveCount(1);
+    await showControl(page, 'transition-type');
     await expect(page.getByTestId('transition-type')).toHaveValue('dissolve');
     const narrow = (await page.getByTestId('transition-band').boundingBox())!.width;
     await setNumber(page, 'transition-duration', '1');
@@ -269,6 +271,7 @@ test.describe('filters', () => {
     expect(luma(await center())).toBeGreaterThan(luma(before));
     await setNumber(page, 'filter-brightness', '-60');
     expect(luma(await center())).toBeLessThan(luma(before));
+    await showControl(page, 'filter-reset');
     await page.getByTestId('filter-reset').click();
 
     await setNumber(page, 'filter-temperature', '100');

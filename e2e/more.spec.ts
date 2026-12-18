@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { GifReader } from 'omggif';
 import { ALL_FORMATS, FilePathSource, Input } from 'mediabunny';
-import { addAsset, createProject, fixture, importFiles, waitSaved } from './helpers';
+import { addAsset, createProject, fixture, importFiles, waitSaved, showControl } from './helpers';
 
 const RED = '#f05252';
 const BLUE = '#4f8cff';
@@ -40,6 +40,7 @@ const samples = (page: Page) =>
   });
 
 async function setNumber(page: Page, id: string, value: string) {
+  await showControl(page, id);
   const input = page.getByTestId(id).locator('input');
   await input.fill(value);
   await input.press('Enter');
@@ -269,6 +270,7 @@ test.describe('timeline', () => {
     const box = (await lane.boundingBox())!;
     await page.getByTestId('transition-zoom').dragTo(lane, { targetPosition: { x: second.x - box.x + 10, y: 20 } });
     await expect(page.getByTestId('transition-band')).toHaveCount(1);
+    await showControl(page, 'transition-type');
     await expect(page.getByTestId('transition-type')).toHaveValue('zoom');
   });
 
@@ -301,6 +303,7 @@ test.describe('animations', () => {
   test('an entrance moves the clip only while it runs, and never changes the stored position', async ({ page }) => {
     await page.keyboard.press('t');
     await page.getByTestId('text-input').blur();
+    await showControl(page, 'animIn-type');
     await page.getByTestId('animIn-type').selectOption('slideUp');
     await expect(page.getByTestId('animIn-duration')).toBeVisible();
     await setNumber(page, 'animIn-duration', '1');
@@ -321,6 +324,7 @@ test.describe('animations', () => {
     const box = (await page.locator('.sel').boundingBox())!;
     const canvas = (await page.getByTestId('viewer-canvas').boundingBox())!;
     expect(Math.abs(box.y + box.height / 2 - (canvas.y + canvas.height / 2))).toBeLessThan(3);
+    await showControl(page, 'prop-y');
     await expect(page.getByTestId('prop-y').locator('input')).toHaveValue('540');
 
     for (let i = 0; i < 34; i++) await page.keyboard.press('ArrowRight');
@@ -333,6 +337,7 @@ test.describe('animations', () => {
     await page.getByTestId('text-input').blur();
     await page.waitForTimeout(200);
     const full = await coverage(page);
+    await showControl(page, 'animIn-type');
     await page.getByTestId('animIn-type').selectOption('typewriter');
     await setNumber(page, 'animIn-duration', '2');
     await page.keyboard.press('Home');
@@ -347,6 +352,7 @@ test.describe('animations', () => {
   test('every animation renders', async ({ page }) => {
     await page.keyboard.press('t');
     await page.getByTestId('text-input').blur();
+    await showControl(page, 'animOut-type');
     const options = await page.getByTestId('animOut-type').locator('option').evaluateAll((o) => o.map((x) => (x as HTMLOptionElement).value).filter(Boolean));
     expect(options.length).toBeGreaterThan(10);
     await page.keyboard.press('End');
@@ -364,6 +370,7 @@ test.describe('filters over time and layers', () => {
     await solids(page, RED);
     await clips(page).first().click();
     await page.keyboard.press('Home');
+    await showControl(page, 'kf-filter.saturation');
     await page.getByTestId('kf-filter.saturation').click();
     await expect.poll(async () => (await pixel(page)).r - (await pixel(page)).g).toBeGreaterThan(100);
     for (let i = 0; i < 60; i++) await page.keyboard.press('ArrowRight');
@@ -422,6 +429,7 @@ test.describe('filters over time and layers', () => {
     await tile.hover();
     await tile.getByTestId('add-asset').click();
     await expect.poll(async () => (await pixel(page)).g).toBeGreaterThan(170);
+    await showControl(page, 'key-on');
     await page.getByTestId('key-on').check();
     await page.getByTestId('key-color').evaluate((el: HTMLInputElement, value) => {
       el.value = value;
@@ -436,6 +444,7 @@ test.describe('filters over time and layers', () => {
     await color(page, RED);
     await page.locator(`button[title="${RED}"]`).focus();
     await clips(page).first().click();
+    await showControl(page, 'mask-shape');
     await page.getByTestId('mask-shape').selectOption('circle');
     await expect.poll(async () => (await pixel(page, 0.02, 0.02)).r).toBeLessThan(10);
     expect((await pixel(page)).r).toBeGreaterThan(200);
@@ -611,6 +620,7 @@ test.describe('reverse', () => {
     const forward = await samples(page);
 
     await clips(page).first().click();
+    await showControl(page, 'reverse');
     await page.getByTestId('reverse').click();
     await expect(page.getByTestId('asset').filter({ hasText: '(reversed)' })).toHaveCount(1, { timeout: 120_000 });
     await expect(page.getByTestId('reverse')).toHaveText(/Reverse$/);

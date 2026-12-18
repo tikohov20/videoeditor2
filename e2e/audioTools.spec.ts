@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { copyFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createProject, importFiles, addAsset } from './helpers';
+import { createProject, importFiles, addAsset, showControl } from './helpers';
 
 const RATE = 48000;
 const clips = (page: Page) => page.getByTestId('clip');
@@ -70,11 +70,13 @@ test.describe('removing pauses', () => {
   test('cancel leaves everything as it was, and so does editing', async ({ page }) => {
     await addWav(page, wav('pauses', 5.5, speech));
     await page.waitForTimeout(800);
+    await showControl(page, 'find-silences');
     await page.getByTestId('find-silences').click();
     await page.getByTestId('silence-cancel').click();
     await expect(page.getByTestId('silence-band')).toHaveCount(0);
     await page.getByTestId('find-silences').click();
     await expect(page.getByTestId('silence-band')).toHaveCount(3);
+    await showControl(page, 'speed-2');
     await page.getByTestId('speed-2').click();
     await expect(page.getByTestId('silence-band')).toHaveCount(0);
   });
@@ -166,6 +168,7 @@ test.describe('noise reduction', () => {
     test.setTimeout(120_000);
     await importFiles(page, ['video.mp4']);
     await addAsset(page, 'video.mp4');
+    await showControl(page, 'reduce-noise');
     await page.getByTestId('reduce-noise').click();
     await expect(clips(page)).toHaveCount(2, { timeout: 60_000 });
     await expect(page.locator('[data-track-id].audio')).toHaveCount(1);

@@ -2,6 +2,8 @@ import * as cmd from '../../src/core/commands';
 import { FILTER_PRESETS, SHAPE_PRESETS, isNeutralFilter, sameFilter, transitionSpan, createMediaClip, createProject, createShapeClip, createStickerClip, createTextClip, clipsOnTrack, fadeFactor, maxClipDuration, projectDuration } from '../../src/core/project';
 import { buildAudioPlan, buildScene, sourceTimeFor } from '../../src/core/scene';
 import type { MediaClip, Project, TextClip } from '../../src/core/types';
+import { ANIMATABLE_PROPS } from '../../src/core/types';
+import { FILTER_KEYS, resolveTransform } from '../../src/core/keyframes';
 import { makeAsset, projectWith } from './fixtures';
 
 const media = (p: Project, id: string) => p.clips[id] as MediaClip;
@@ -538,6 +540,80 @@ describe('transform & keyframes', () => {
     p = cmd.moveKeyframes(p, clipIds[0], 1000, 2000);
     expect(media(p, clipIds[0]).keyframes.x![0].time).toBe(2000);
     expect(media(p, clipIds[0]).keyframes.y![0].time).toBe(2000);
+  });
+
+  it('keys the whole transform at once, and a second press removes those keys', () => {
+    const { project, clipIds } = projectWith('image', [{ start: 0 }]);
+    const id = clipIds[0];
+    let p = cmd.setTransform(project, id, { width: 300, height: 200 }, 0);
+    p = cmd.toggleKeyframes(p, id, ANIMATABLE_PROPS, 1000);
+    const c = media(p, id);
+    for (const prop of ANIMATABLE_PROPS) expect(c.keyframes[prop]!.map((k) => [k.time, k.value])).toEqual([[1000, c.transform[prop]]]);
+    // Already keyed there: removed again, and the values stay where they were.
+    p = cmd.toggleKeyframes(p, id, ANIMATABLE_PROPS, 1000);
+    expect(media(p, id).keyframes).toEqual({});
+    expect(media(p, id).transform).toEqual(c.transform);
+  });
+
+  it('fills in only the values not keyed yet when some already are', () => {
+    const { project, clipIds } = projectWith('image', [{ start: 0 }]);
+    const id = clipIds[0];
+    let p = cmd.toggleKeyframe(project, id, 'x', 500);
+    p = cmd.setTransform(p, id, { x: 10 }, 500);
+    p = cmd.toggleKeyframes(p, id, ANIMATABLE_PROPS, 500);
+    const c = media(p, id);
+    expect(c.keyframes.x).toEqual([{ time: 500, value: 10, easing: 'linear' }]);
+    expect(c.keyframes.opacity).toEqual([{ time: 500, value: 1, easing: 'linear' }]);
+  });
+
+  it('animates width and height like the other values', () => {
+    const { project, clipIds } = projectWith('image', [{ start: 0 }]);
+    const id = clipIds[0];
+    let p = cmd.toggleKeyframes(project, id, ANIMATABLE_PROPS, 0);
+    p = cmd.setTransform(p, id, { width: 100, height: 50 }, 2000);
+    const c = media(p, id);
+    const w0 = media(project, id).transform.width;
+    expect(resolveTransform(c, 0).width).toBe(w0);
+    expect(resolveTransform(c, 2000)).toMatchObject({ width: 100, height: 50 });
+    expect(resolveTransform(c, 1000).width).toBeCloseTo((w0 + 100) / 2);
+    expect(cmd.setTransform(p, id, { width: -5 }, 2000).clips[id]).toMatchObject({ keyframes: { width: [{}, { value: 1 }] } });
+  });
+
+  it('once anything in the transform is animated, changing another value animates it from that point', () => {
+    const { project, clipIds } = projectWith('image', [{ start: 0 }]);
+    const id = clipIds[0];
+    const y0 = media(project, id).transform.y;
+    let p = cmd.toggleKeyframe(project, id, 'opacity', 0);
+    p = cmd.toggleKeyframe(p, id, 'opacity', 2000);
+    p = cmd.setKeyframeEasing(p, id, 'opacity', 0, 'easeIn');
+    // Y was not animated: it keeps its old value at the existing keyframes and moves to the new one at the playhead.
+    p = cmd.setTransform(p, id, { y: y0 + 100 }, 1000);
+    const c = media(p, id);
+    expect(c.transform.y).toBe(y0);
+    expect(c.keyframes.y).toEqual([
+      { time: 0, value: y0, easing: 'easeIn' },
+      { time: 1000, value: y0 + 100, easing: 'linear' },
+      { time: 2000, value: y0, easing: 'linear' },
+    ]);
+  });
+
+  it('a still clip without keyframes still changes everywhere', () => {
+    const { project, clipIds } = projectWith('image', [{ start: 0 }]);
+    const p = cmd.setTransform(project, clipIds[0], { y: 7 }, 1000);
+    expect(media(p, clipIds[0]).keyframes).toEqual({});
+    expect(media(p, clipIds[0]).transform.y).toBe(7);
+  });
+
+  it('filter and mask values follow their own group, not the transform', () => {
+    const { project, clipIds } = projectWith('image', [{ start: 0 }]);
+    const id = clipIds[0];
+    let p = cmd.toggleKeyframe(project, id, 'x', 0);
+    p = cmd.setAnimatedValue(p, id, 'filter.brightness', 0.5, 1000);
+    expect(media(p, id).keyframes['filter.brightness']).toBeUndefined();
+    expect(media(p, id).filter?.brightness).toBe(0.5);
+    p = cmd.toggleKeyframes(p, id, FILTER_KEYS, 0);
+    p = cmd.setAnimatedValue(p, id, 'filter.contrast', 0.3, 1000);
+    expect(media(p, id).keyframes['filter.contrast']!.map((k) => k.value)).toEqual([0, 0.3]);
   });
 
   it('updates nested text style', () => {

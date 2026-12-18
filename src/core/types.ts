@@ -91,9 +91,9 @@ export interface Track {
   locked: boolean;
 }
 
-/** Properties that can be animated with keyframes. */
-export type AnimatableProp = 'x' | 'y' | 'scale' | 'rotation' | 'opacity';
-export const ANIMATABLE_PROPS: readonly AnimatableProp[] = ['x', 'y', 'scale', 'rotation', 'opacity'];
+/** Transform values that can be animated with keyframes: all of them. */
+export type AnimatableProp = 'x' | 'y' | 'width' | 'height' | 'scale' | 'rotation' | 'opacity';
+export const ANIMATABLE_PROPS: readonly AnimatableProp[] = ['x', 'y', 'width', 'height', 'scale', 'rotation', 'opacity'];
 
 /**
  * Visual transform. (x, y) is the CENTER of the clip in project pixels.

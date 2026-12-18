@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import InspectorPanel from './InspectorPanel.vue';
 import NumberField from '../../components/NumberField.vue';
 import { useEditor } from '../context';
 import type { ShapeClip } from '../../../core/types';
@@ -15,8 +16,7 @@ const pickerValue = (color: string, fallback: string) => (color.startsWith('#') 
 </script>
 
 <template>
-  <div class="insp-section">
-    <span class="section-title">Shape</span>
+  <InspectorPanel id="shape" title="Shape">
     <label class="insp-inline">
       <input type="checkbox" :checked="!!clip.fill" data-testid="shape-fill-on" @change="editor.updateClip(clip.id, { fill: ($event.target as HTMLInputElement).checked ? '#4f8cff' : '' }, 'Shape fill')" />
       Fill
@@ -29,5 +29,5 @@ const pickerValue = (color: string, fallback: string) => (color.startsWith('#') 
     </label>
     <NumberField v-if="clip.strokeWidth > 0" :model-value="clip.strokeWidth" label="Width" suffix="px" :min="1" :max="200" data-testid="shape-stroke-width" @scrubstart="editor.begin('Shape outline')" @scrubend="editor.commit()" @update:model-value="(v: number) => editor.updateClip(clip.id, { strokeWidth: Math.round(v) }, 'Shape outline')" />
     <NumberField v-if="clip.shape === 'rounded'" :model-value="clip.cornerRadius ?? 0" label="Corners" suffix="px" :min="0" :max="2000" data-testid="shape-corners" @scrubstart="editor.begin('Corners')" @scrubend="editor.commit()" @update:model-value="(v: number) => editor.updateClip(clip.id, { cornerRadius: Math.round(v) }, 'Corners')" />
-  </div>
+  </InspectorPanel>
 </template>

@@ -33,6 +33,9 @@ interface DerivedRecord {
   data: unknown;
 }
 
+/** Fired on window with the project id when its picture in the projects list is new. */
+export const PROJECT_THUMB_EVENT = 've:project-thumbnail';
+
 export const derivedKeys = {
   projectThumb: (projectId: Id) => `project-thumb:${projectId}`,
   assetThumb: (assetId: Id) => `asset-thumb:${assetId}`,

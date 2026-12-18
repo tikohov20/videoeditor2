@@ -37,8 +37,11 @@ Built with Vue 3 + TypeScript, WebCodecs (via [mediabunny](https://mediabunny.de
   rotate (`Shift` = 15° steps), alignment guides to canvas and other clips. Moving and resizing both catch on
   the frame's edges and center lines and on other clips' edges; resizing also catches at the full frame width or
   height (`Ctrl`/`Cmd` turns it off).
-- **Keyframes** — animate position, scale, rotation and opacity with easing; editing an animated
-  property automatically adds a keyframe at the playhead.
+- **Keyframes** — animate position, size, scale, rotation and opacity with easing. The diamond on a
+  section's title (or Shift+K) keys all of its values at once; once a clip is animated, any change at
+  the playhead becomes a keyframe.
+- **Inspector** — a clip's settings are grouped in tabs (the clip itself, Animate, Effects, Audio,
+  Speed) of foldable sections, like other editors.
 - **Text and color layers** with font, size, weight, alignment, outline and background box.
 - **Playback** — frame-accurate preview with audio, A/V synced to the audio clock.
 - **Export** — MP4 (H.264/HEVC/VP9/AV1 + AAC/Opus, whatever the browser can encode) or WebM fallback,

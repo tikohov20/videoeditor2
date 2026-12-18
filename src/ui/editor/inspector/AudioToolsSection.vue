@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import InspectorPanel from './InspectorPanel.vue';
 import { computed, ref } from 'vue';
 import { formatDuration } from '../../../core/timeline';
 import { useEditor } from '../context';
@@ -21,8 +22,7 @@ const find = () => editor.findSilences(props.clip.id, SENSITIVITY[sensitivity.va
 </script>
 
 <template>
-  <div class="insp-section">
-    <span class="section-title">Audio tools</span>
+  <InspectorPanel id="audio-tools" title="Audio tools">
     <template v-if="proposal">
       <p class="muted note" data-testid="silence-result">{{ proposal.ranges.length ? `Found ${proposal.ranges.length} ${proposal.ranges.length === 1 ? 'place' : 'places'} to cut, ${formatDuration(total)} in all, marked on the timeline.` : 'Nothing found to remove.' }}</p>
       <select v-model.number="sensitivity" class="input" title="What counts as a pause" data-testid="silence-sensitivity" @change="find">
@@ -43,7 +43,7 @@ const find = () => editor.findSilences(props.clip.id, SENSITIVITY[sensitivity.va
     <button v-else class="btn" :disabled="!!denoising" title="Makes a cleaned copy of the sound. Works best on steady noise such as hiss, hum or fans." data-testid="reduce-noise" @click="editor.reduceNoise(clip.id)">
       {{ denoising ? `Reducing noise ${Math.round(denoising.progress * 100)}%` : 'Reduce noise' }}
     </button>
-  </div>
+  </InspectorPanel>
 </template>
 
 <style scoped>

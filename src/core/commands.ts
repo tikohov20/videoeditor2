@@ -13,6 +13,8 @@ import type {
   Clip,
   Crop,
   FilterProp,
+  Keyframe,
+  KeyframeMap,
   KeyframeProp,
   MaskProp,
   Easing,
@@ -49,6 +51,8 @@ import {
   splitKeyframes,
   upsertKeyframe,
   evaluateKeyframes,
+  groupKeyframeTimes,
+  keyframeGroup,
   resolveTransform,
 } from './keyframes';
 import type { CaptionCue } from './captions';
@@ -748,8 +752,35 @@ function isEditableVisual(project: Project, clip: Clip | undefined): clip is Cli
 }
 
 /**
- * Set transform values at absolute `time`. For a property that already has keyframes,
- * a keyframe is added/updated at `time` (auto-keying); otherwise the base value changes.
+ * Frames for a value that was not animated yet while others of its group are: it keeps `before` at
+ * each of their keyframes (with their easing) and gets `value` at `local`, so it changes from here on
+ * like the rest of the group instead of jumping everywhere.
+ */
+function keyAlongGroup(keyframes: KeyframeMap, prop: KeyframeProp, before: number, local: TimeMs, value: number) {
+  const group = keyframeGroup(prop);
+  let frames: Keyframe[] = [];
+  for (const t of groupKeyframeTimes(keyframes, group)) {
+    const easing = group.map((p) => keyframes[p]?.find((k) => Math.abs(k.time - t) <= 1)?.easing).find(Boolean);
+    frames = upsertKeyframe(frames, t, before, easing);
+  }
+  return upsertKeyframe(frames, local, value);
+}
+
+/** Whether any value of `prop`'s group is animated. */
+function groupAnimated(keyframes: KeyframeMap, prop: KeyframeProp) {
+  return keyframeGroup(prop).some((p) => (keyframes[p]?.length ?? 0) > 0);
+}
+
+function clampTransformValue(k: keyof Transform, v: number) {
+  if (k === 'opacity') return Math.min(1, Math.max(0, v));
+  if (k === 'scale') return Math.max(0.001, v);
+  if (k === 'width' || k === 'height') return Math.max(1, v);
+  return v;
+}
+
+/**
+ * Set transform values at absolute `time`. While the clip's transform is animated (any of its values has
+ * keyframes), every change is keyed at `time`; otherwise the value changes for the whole clip.
  */
 export function setTransform(project: Project, clipId: Id, values: Partial<Transform>, time: TimeMs): Project {
   const clip = project.clips[clipId];
@@ -759,11 +790,15 @@ export function setTransform(project: Project, clipId: Id, values: Partial<Trans
   let keyframes = clip.keyframes;
   for (const [k, raw] of Object.entries(values) as [keyof Transform, number][]) {
     if (raw == null || Number.isNaN(raw)) continue;
-    const v = k === 'opacity' ? Math.min(1, Math.max(0, raw)) : k === 'scale' ? Math.max(0.001, raw) : raw;
+    const v = clampTransformValue(k, raw);
     const frames = keyframes[k as AnimatableProp];
     if (frames && frames.length) {
       keyframes = { ...keyframes, [k]: upsertKeyframe(frames, local, v) };
-    } else if (transform[k] !== v) {
+    } else if (transform[k] === v) {
+      continue;
+    } else if (groupAnimated(clip.keyframes, k)) {
+      keyframes = { ...keyframes, [k]: keyAlongGroup(clip.keyframes, k, transform[k], local, v) };
+    } else {
       transform = { ...transform, [k]: v };
     }
   }
@@ -776,25 +811,37 @@ export function setTransform(project: Project, clipId: Id, values: Partial<Trans
  * Adding the first keyframe captures the current base value.
  */
 export function toggleKeyframe(project: Project, clipId: Id, prop: KeyframeProp, time: TimeMs): Project {
+  return toggleKeyframes(project, clipId, [prop], time);
+}
+
+/**
+ * Key several values at once at absolute `time` (a section's diamond): adds a keyframe holding the
+ * current value for each one not keyed there yet, or, when all of them are, removes them all.
+ */
+export function toggleKeyframes(project: Project, clipId: Id, props: readonly KeyframeProp[], time: TimeMs): Project {
   const clip = project.clips[clipId];
-  if (!isEditableVisual(project, clip)) return project;
+  if (!isEditableVisual(project, clip) || !props.length) return project;
   const local = round(Math.min(Math.max(time - clip.start, 0), clip.duration));
-  const frames = clip.keyframes[prop];
-  let nextFrames;
-  if (findKeyframeIndex(frames, local) >= 0) {
-    nextFrames = removeKeyframeAt(frames, local);
-  } else {
-    const value = frames && frames.length ? evaluateKeyframes(frames, local) : baseValue(clip, prop);
-    nextFrames = upsertKeyframe(frames, local, value);
+  const remove = props.every((p) => findKeyframeIndex(clip.keyframes[p], local) >= 0);
+  let out = clip as Clip & VisualClipBase;
+  for (const prop of props) {
+    const frames = out.keyframes[prop];
+    const keyed = findKeyframeIndex(frames, local) >= 0;
+    if (keyed !== remove) continue;
+    const nextFrames = remove
+      ? removeKeyframeAt(frames, local)
+      : upsertKeyframe(frames, local, frames && frames.length ? evaluateKeyframes(frames, local) : baseValue(out, prop));
+    const keyframes = { ...out.keyframes };
+    if (nextFrames.length) {
+      keyframes[prop] = nextFrames;
+      out = { ...out, keyframes };
+    } else {
+      delete keyframes[prop];
+      // Keep the last animated value as the new base value so removing the last key does not jump.
+      out = withBaseValue({ ...out, keyframes }, prop, frames![0].value) as Clip & VisualClipBase;
+    }
   }
-  const keyframes = { ...clip.keyframes };
-  if (nextFrames.length) {
-    keyframes[prop] = nextFrames;
-    return replaceClip(project, { ...clip, keyframes } as Clip);
-  }
-  delete keyframes[prop];
-  // Keep the last animated value as the new base value so removing the last key does not jump.
-  return replaceClip(project, withBaseValue({ ...clip, keyframes }, prop, frames![0].value));
+  return out === clip ? project : replaceClip(project, out);
 }
 
 function baseValue(clip: Clip & VisualClipBase, prop: KeyframeProp): number {
@@ -816,11 +863,16 @@ export function setAnimatedValue(project: Project, clipId: Id, prop: KeyframePro
   const clip = project.clips[clipId];
   if (!isEditableVisual(project, clip)) return project;
   const frames = clip.keyframes[prop];
+  const local = round(Math.min(Math.max(time - clip.start, 0), clip.duration));
   if (frames?.length) {
-    const local = round(Math.min(Math.max(time - clip.start, 0), clip.duration));
     return replaceClip(project, { ...clip, keyframes: { ...clip.keyframes, [prop]: upsertKeyframe(frames, local, value) } } as Clip);
   }
-  return baseValue(clip, prop) === value ? project : replaceClip(project, withBaseValue(clip, prop, value));
+  const before = baseValue(clip, prop);
+  if (before === value) return project;
+  if (groupAnimated(clip.keyframes, prop)) {
+    return replaceClip(project, { ...clip, keyframes: { ...clip.keyframes, [prop]: keyAlongGroup(clip.keyframes, prop, before, local, value) } } as Clip);
+  }
+  return replaceClip(project, withBaseValue(clip, prop, value));
 }
 
 export function setKeyframeEasing(project: Project, clipId: Id, prop: KeyframeProp, localTime: TimeMs, easing: Easing): Project {

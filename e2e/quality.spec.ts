@@ -133,6 +133,25 @@ test.describe('saved projects', () => {
     await expect(page.getByTestId('wipe-blocked')).toHaveCount(0);
   });
 
+  test('a project edited for only a moment and left at once still gets its picture in the list', async ({ page }) => {
+    await createProject(page);
+    await solid(page);
+    await page.getByRole('button', { name: 'Back to projects' }).click();
+    const img = page.getByTestId('project-card').first().locator('.thumb img');
+    await expect(img).toBeVisible();
+    const [r, g] = await img.evaluate(async (el) => {
+      const image = el as HTMLImageElement;
+      await image.decode();
+      const c = document.createElement('canvas');
+      c.width = c.height = 4;
+      const ctx = c.getContext('2d')!;
+      ctx.drawImage(image, 0, 0, 4, 4);
+      return [...ctx.getImageData(2, 2, 1, 1).data];
+    });
+    expect(r).toBeGreaterThan(180);
+    expect(g).toBeLessThan(120);
+  });
+
   test('a failed save is reported once and retried until it works', async ({ page }) => {
     await createProject(page);
     await solid(page);

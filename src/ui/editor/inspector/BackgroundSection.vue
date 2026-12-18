@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import InspectorPanel from './InspectorPanel.vue';
 import { computed } from 'vue';
 import { useEditor } from '../context';
 import { MATTE_MODEL_MB } from '../../../engine/ai/aiJobs';
@@ -18,8 +19,7 @@ const status = computed(() => {
 </script>
 
 <template>
-  <div class="insp-section">
-    <span class="section-title">Background</span>
+  <InspectorPanel id="background" title="Background">
     <template v-if="job">
       <p class="muted note" data-testid="matte-status">{{ status }}</p>
       <button class="btn" data-testid="matte-cancel" @click="editor.cancelMatte()">Cancel</button>
@@ -29,7 +29,7 @@ const status = computed(() => {
       <button class="btn" :disabled="busy" data-testid="matte-on" @click="editor.removeBackground(clip.id)">Remove background</button>
       <p class="muted note">Works best with people. The first use downloads a {{ MATTE_MODEL_MB }} MB model.{{ isVideo ? ' Video is slow: it can take 10 seconds or more for each second of footage. You can keep editing, and cancel at any time.' : '' }}</p>
     </template>
-  </div>
+  </InspectorPanel>
 </template>
 
 <style scoped>

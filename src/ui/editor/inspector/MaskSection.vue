@@ -2,10 +2,10 @@
 import { computed } from 'vue';
 import NumberField from '../../components/NumberField.vue';
 import KeyframeButton from './KeyframeButton.vue';
+import InspectorPanel from './InspectorPanel.vue';
 import { useEditor } from '../context';
-import { resolveMask } from '../../../core/keyframes';
-import { BLEND_MODES } from '../../../core/project';
-import type { BlendMode, ClipMask, ShapeKind, VisualClipBase } from '../../../core/types';
+import { MASK_KEYS, resolveMask } from '../../../core/keyframes';
+import type { ClipMask, ShapeKind, VisualClipBase } from '../../../core/types';
 
 const props = defineProps<{ clip: VisualClipBase }>();
 const editor = useEditor();
@@ -33,45 +33,51 @@ const ROWS = [number('x', 'X', 100, '%', 0, 1), number('y', 'Y', 100, '%', 0, 1)
 </script>
 
 <template>
-  <div class="insp-section">
-    <span class="section-title">Blend</span>
-    <select class="input" data-testid="blend-mode" :value="clip.blendMode ?? ''" @change="editor.updateClip(clip.id, { blendMode: (($event.target as HTMLSelectElement).value as BlendMode) || undefined }, 'Blend mode')">
-      <option value="">Normal</option>
-      <option v-for="b in BLEND_MODES" :key="b.id" :value="b.id">{{ b.label }}</option>
-    </select>
-  </div>
-  <div class="insp-section">
-    <span class="section-title">Mask</span>
+  <InspectorPanel id="mask" title="Mask">
+    <template v-if="clip.mask" #actions>
+      <KeyframeButton :clip="clip" :group="MASK_KEYS" what="the mask's position, size and softness" nav testid="kf-mask" />
+    </template>
     <select class="input" data-testid="mask-shape" :value="clip.mask?.shape ?? ''" @change="setShape(($event.target as HTMLSelectElement).value)">
       <option value="">None</option>
       <option v-for="s in SHAPES" :key="s.id" :value="s.id">{{ s.label }}</option>
     </select>
     <template v-if="clip.mask">
-      <div v-for="r in ROWS" :key="r.key" class="row">
-        <NumberField
-          :model-value="mask?.[r.key] ?? 0"
-          :label="r.label"
-          :factor="r.factor"
-          :suffix="r.suffix"
-          :min="r.min"
-          :max="r.max"
-          :data-testid="`mask-${r.key}`"
-          @scrubstart="editor.begin('Mask')"
-          @scrubend="editor.commit()"
-          @update:model-value="(v: number) => editor.setAnimated(clip.id, `mask.${r.key}`, v, 'Mask')"
-        />
-        <KeyframeButton :clip="clip" :prop="`mask.${r.key}`" />
+      <div class="grid">
+        <div v-for="r in ROWS" :key="r.key" class="cell">
+          <NumberField
+            :model-value="mask?.[r.key] ?? 0"
+            :label="r.label"
+            :factor="r.factor"
+            :suffix="r.suffix"
+            :min="r.min"
+            :max="r.max"
+            :data-testid="`mask-${r.key}`"
+            @scrubstart="editor.begin('Mask')"
+            @scrubend="editor.commit()"
+            @update:model-value="(v: number) => editor.setAnimated(clip.id, `mask.${r.key}`, v, 'Mask')"
+          />
+          <KeyframeButton :clip="clip" :prop="`mask.${r.key}`" />
+        </div>
       </div>
       <label class="insp-inline"><input type="checkbox" :checked="!!clip.mask.invert" data-testid="mask-invert" @change="set({ invert: ($event.target as HTMLInputElement).checked })" /> Invert</label>
     </template>
-  </div>
+  </InspectorPanel>
 </template>
 
 <style scoped>
-.row {
+.grid {
   display: grid;
-  grid-template-columns: 1fr auto;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px 8px;
+}
+.cell {
+  display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
+  min-width: 0;
+}
+.cell > :first-child {
+  flex: 1;
+  min-width: 0;
 }
 </style>

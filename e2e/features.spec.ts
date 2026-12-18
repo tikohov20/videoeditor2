@@ -3,12 +3,13 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ALL_FORMATS, FilePathSource, Input } from 'mediabunny';
-import { addAsset, canvasLuma, createProject, fixture, importFiles } from './helpers';
+import { addAsset, canvasLuma, createProject, fixture, importFiles, showControl } from './helpers';
 
 const clips = (page: Page) => page.getByTestId('clip');
 const inspectorNumber = (page: Page, id: string) => page.getByTestId(id).locator('input');
 
 async function setNumber(page: Page, id: string, value: string) {
+  await showControl(page, id);
   const input = inspectorNumber(page, id);
   await input.fill(value);
   await input.press('Enter');
@@ -113,6 +114,7 @@ test.describe('speed', () => {
   test('2× halves the clip on the timeline and can be undone', async ({ page }) => {
     await addAsset(page, 'video.mp4');
     const before = (await clips(page).first().boundingBox())!.width;
+    await showControl(page, 'speed-2');
     await page.getByTestId('speed-2').click();
     await expect(clips(page).first()).toContainText('2×');
     expect((await clips(page).first().boundingBox())!.width).toBeCloseTo(before / 2, 0);
@@ -122,6 +124,7 @@ test.describe('speed', () => {
 
   test('a sped-up clip still plays its picture', async ({ page }) => {
     await addAsset(page, 'video.mp4');
+    await showControl(page, 'speed-2');
     await page.getByTestId('speed-2').click();
     await page.keyboard.press('Home');
     await page.getByTestId('play').click();
@@ -139,6 +142,7 @@ test.describe('speed', () => {
     expect(original.rms).toBeGreaterThan(0.01);
 
     await addAsset(page, 'tone.wav');
+    await showControl(page, 'speed-2');
     await page.getByTestId('speed-2').click();
     const kept = await analyseAudio(page, await runExport(page));
     expect(kept.duration).toBeCloseTo(original.duration / 2, 0);
@@ -157,6 +161,7 @@ test.describe('speed', () => {
   test('a slowed video exports at its new length with sound and picture', async ({ page }) => {
     test.setTimeout(120_000);
     await addAsset(page, 'video.mp4');
+    await showControl(page, 'speed-0.5');
     await page.getByTestId('speed-0.5').click();
     const path = await runExport(page);
     const info = await describeFile(path);

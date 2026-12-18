@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import InspectorPanel from './InspectorPanel.vue';
 import { computed } from 'vue';
 import { Rewind } from '@lucide/vue';
 import NumberField from '../../components/NumberField.vue';
@@ -16,8 +17,7 @@ const reversing = computed(() => editor.reversing.value);
 </script>
 
 <template>
-  <div class="insp-section">
-    <span class="section-title">Speed</span>
+  <InspectorPanel id="speed" title="Speed">
     <div class="presets">
       <button v-for="s in PRESETS" :key="s" class="btn ghost" :class="{ active: clipSpeed(clip) === s }" :data-testid="`speed-${s}`" @click="editor.setClipSpeed(props.clip.id, s)">{{ s }}×</button>
     </div>
@@ -41,7 +41,7 @@ const reversing = computed(() => editor.reversing.value);
     <button v-if="canReverse" class="btn" data-testid="reverse" :disabled="!!reversing" @click="editor.reverseClip(clip.id)">
       <Rewind :size="14" /> {{ reversing ? `Reversing ${Math.round(reversing.progress * 100)}%` : 'Reverse' }}
     </button>
-  </div>
+  </InspectorPanel>
 </template>
 
 <style scoped>

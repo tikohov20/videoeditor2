@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { addAsset, createProject, importFiles } from './helpers';
+import { addAsset, createProject, importFiles, showControl } from './helpers';
 
 const clips = (page: Page) => page.getByTestId('clip');
 const tab = (page: Page, name: string) => page.getByRole('tab', { name }).click();
@@ -21,6 +21,7 @@ const hash = (page: Page) =>
     return h;
   });
 async function setNumber(page: Page, id: string, value: string) {
+  await showControl(page, id);
   const input = page.getByTestId(id).locator('input');
   await input.fill(value);
   await input.press('Enter');
@@ -73,6 +74,7 @@ test.describe('mask keyframes', () => {
     await createProject(page);
     await tab(page, 'Elements');
     await page.locator('button[title="#f05252"]').click();
+    await showControl(page, 'mask-shape');
     await page.getByTestId('mask-shape').selectOption('circle');
     await page.keyboard.press('Home');
     await setNumber(page, 'mask-width', '5');
@@ -103,6 +105,7 @@ test.describe('animated stickers and loops', () => {
     }
     expect(seen.size).toBeGreaterThan(3);
     await page.getByTestId('play').click();
+    await showControl(page, 'loop-type');
     await expect(page.getByTestId('loop-type')).toHaveValue('spin');
   });
 
@@ -110,6 +113,7 @@ test.describe('animated stickers and loops', () => {
     await createProject(page);
     await page.keyboard.press('t');
     await page.getByTestId('text-input').blur();
+    await showControl(page, 'loop-type');
     await page.getByTestId('loop-type').selectOption('pulse');
     for (let i = 0; i < 13; i++) await page.keyboard.press('ArrowRight');
     await page.waitForTimeout(200);
@@ -153,6 +157,7 @@ test.describe('templates', () => {
     await expect(clips(page)).toHaveCount(count);
     await expect(clips(page).filter({ hasText: 'image.jpg' })).toHaveCount(1);
     await expect(clips(page).filter({ hasText: 'Photo 1' })).toHaveCount(0);
+    await showControl(page, 'transition-type');
     await expect(page.getByTestId('transition-type')).toHaveValue('dissolve');
     await expect(page.getByTestId('placeholder-hint')).toHaveCount(0);
     await page.keyboard.press('ControlOrMeta+z');

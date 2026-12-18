@@ -117,10 +117,13 @@ registerInspectorSection({
   types: ['media'],
   when: (clip, project) => project.assets[clip.assetId]?.kind === 'video',
   component: VideoInfoSection,
-  order: 40, // lower = higher up
+  tab: 'main', // 'main' (named after the clip's kind), 'animate', 'effects', 'audio' or 'speed'; may be a function of (clip, project)
+  order: 40, // lower = higher up within its tab
 });
 ```
 
+The component wraps its controls in `<InspectorPanel id="video-info" title="Source">`, which gives it the
+foldable title row; put a reset button or a group `<KeyframeButton :group="[...]">` in its `#actions` slot.
 Registering with an existing `id` replaces that section (useful to customise built-ins).
 
 ---

@@ -128,6 +128,7 @@ registerShortcut({ id: 'paste', keys: ['mod+v'], description: 'Paste at playhead
 registerShortcut({ id: 'select-all', keys: ['mod+a'], description: 'Select all clips', group: 'Editing', run: (ed) => ed.selectAll() });
 registerShortcut({ id: 'deselect', keys: ['Escape'], description: 'Deselect', group: 'Editing', run: (ed) => ed.select([]) });
 registerShortcut({ id: 'text', keys: ['t'], description: 'Add text at playhead', group: 'Editing', run: (ed) => ed.addText() });
+registerShortcut({ id: 'keyframe', keys: ['shift+k'], description: 'Keyframe position, size, scale, rotation and opacity', group: 'Editing', run: (ed) => ed.keyframeSelection() });
 
 registerShortcut({ id: 'nudge-left', repeatable: true, keys: ['alt+ArrowLeft', 'alt+shift+ArrowLeft'], description: 'Nudge selection left (Shift = 10px)', group: 'Editing', run: (ed, e) => ed.nudgeSelection(e.shiftKey ? -10 : -1, 0) });
 registerShortcut({ id: 'nudge-right', repeatable: true, keys: ['alt+ArrowRight', 'alt+shift+ArrowRight'], description: 'Nudge selection right (Shift = 10px)', group: 'Editing', run: (ed, e) => ed.nudgeSelection(e.shiftKey ? 10 : 1, 0) });

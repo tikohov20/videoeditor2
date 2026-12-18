@@ -9,7 +9,7 @@ import { setPendingImport } from '../pendingImport';
 import { createProject, RESOLUTION_PRESETS } from '../../core/project';
 import { TEMPLATES, projectFromTemplate, type Template } from '../../core/templates';
 import { formatDuration } from '../../core/timeline';
-import { derivedKeys, storageEstimate, type ProjectSummary } from '../../storage/projectRepository';
+import { PROJECT_THUMB_EVENT, derivedKeys, storageEstimate, type ProjectSummary } from '../../storage/projectRepository';
 import { BACKUP_EXTENSION, createBackup, restoreBackup } from '../../storage/backup';
 import { downloadBlob } from '../../engine/export/download';
 import { deleteAllData } from '../../storage/wipe';
@@ -226,7 +226,18 @@ onMounted(() => {
   void refresh();
   window.addEventListener('click', closeMenu);
 });
+/** The editor that just closed may finish its picture of the project after this list has loaded. */
+async function onProjectThumb(e: Event) {
+  const id = (e as CustomEvent<string>).detail;
+  const blob = await repository.getDerived<Blob>(derivedKeys.projectThumb(id)).catch(() => null);
+  if (!blob) return;
+  if (thumbs.value[id]) URL.revokeObjectURL(thumbs.value[id]);
+  thumbs.value = { ...thumbs.value, [id]: URL.createObjectURL(blob) };
+}
+window.addEventListener(PROJECT_THUMB_EVENT, onProjectThumb);
+
 onBeforeUnmount(() => {
+  window.removeEventListener(PROJECT_THUMB_EVENT, onProjectThumb);
   window.removeEventListener('click', closeMenu);
   for (const u of Object.values(thumbs.value)) URL.revokeObjectURL(u);
 });

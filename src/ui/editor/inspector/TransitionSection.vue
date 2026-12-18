@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import InspectorPanel from './InspectorPanel.vue';
 import { computed } from 'vue';
 import { Trash2 } from '@lucide/vue';
 import NumberField from '../../components/NumberField.vue';
@@ -20,11 +21,10 @@ function setDuration(seconds: number) {
 </script>
 
 <template>
-  <div class="insp-section">
-    <div class="head">
-      <span class="section-title">Transition to next clip</span>
+  <InspectorPanel id="transition" title="Transition to next clip">
+    <template #actions>
       <button v-if="transition" class="icon-btn sm" title="Remove transition" data-testid="transition-remove" @click="setType('')"><Trash2 :size="13" /></button>
-    </div>
+    </template>
     <select class="input" data-testid="transition-type" :value="transition?.type ?? ''" @change="setType(($event.target as HTMLSelectElement).value)">
       <option value="">None</option>
       <option v-for="t in TRANSITION_TYPES" :key="t.id" :value="t.id">{{ t.label }}</option>
@@ -43,13 +43,6 @@ function setDuration(seconds: number) {
       @scrubend="editor.commit()"
       @update:model-value="setDuration"
     />
-  </div>
+  </InspectorPanel>
 </template>
 
-<style scoped>
-.head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-</style>
